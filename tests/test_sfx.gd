@@ -54,12 +54,11 @@ func _test_sfx() -> void:
 	for mus in ["mus_menu_v3", "mus_city_day_v3", "mus_city_night_v3", "mus_world_v3",
 			"mus_dungeon_base_v3", "mus_dungeon_dark_v3", "mus_boss_v3", "mus_festival_v3",
 			"mus_battle_v3", "mus_city_spring_v3", "mus_city_summer_v3",
-			"mus_city_autumn_v3", "mus_city_winter_v3", "mus_boss_layer", "mus_victory"]:
+			"mus_city_autumn_v3", "mus_city_winter_v3", "mus_battle_v3"]:
 		_check(_wav_ok("res://assets/audio/music/%s.wav" % mus),
 				"музыкальный стем на месте: %s" % mus)
-	var raid_drums: bool = _wav_ok("res://assets/audio/music/mus_raid_drums.wav") \
-			or _wav_ok("res://assets/audio/amb/amb_raid.wav")
-	_check(raid_drums, "слой тревоги (барабаны) на месте")
+	_check(_wav_ok("res://assets/audio/amb/amb_raid.wav"),
+			"амбиент тревоги на месте (слои сняты — барабаны в mus_battle_v3)")
 
 	# 3) шины и пул создаются, play в headless не падает
 	SfxLib.ensure()

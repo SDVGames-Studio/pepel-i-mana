@@ -155,7 +155,7 @@ static func track_for(state: Dictionary) -> String:
 		if p > best_p:
 			best_p = p
 			best = cand
-	var out := String((states.get(best, {}) as Dictionary).get("music", "mus_city_day"))
+	var out := String((states.get(best, {}) as Dictionary).get("music", "mus_city_day_v3"))
 	# v3.0.4: сезонные треки города — states.<ключ>.seasons.<сезон>
 	if best == "city_day" or best == "city_night":
 		var seasons: Dictionary = (states.get(best, {}) as Dictionary).get("seasons", {})

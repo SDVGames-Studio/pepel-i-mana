@@ -182,13 +182,19 @@
     }
   },
   "layers": [
-    "mus_city_layer",
-    "mus_festival",
-    "mus_festival_layer",
-    "mus_world_layer",
-    "mus_raid_drums",
-    "mus_boss_layer",
-    "mus_dungeon_magic"
+    "mus_menu_v3",
+    "mus_city_spring_v3",
+    "mus_city_summer_v3",
+    "mus_city_autumn_v3",
+    "mus_city_winter_v3",
+    "mus_battle_v3",
+    "mus_world_v3",
+    "mus_dungeon_base_v3",
+    "mus_dungeon_dark_v3",
+    "mus_boss_v3",
+    "mus_festival_v3",
+    "mus_city_night_v3",
+    "mus_city_day_v3"
   ],
   "ambience": {
     "day": "amb_day.wav",
