@@ -50,11 +50,23 @@ def ks(f, dur, vel=1.0, damp=0.996, lp=7000, pick=0.28):
         exc[N - m:] = np.linspace(exc[N - m], exc[0], m)
     n = int(dur * SR)
     blocks = (n + N - 1) // N
-    b = exc.copy()
-    out = np.empty(blocks * N)
-    for i in range(blocks):
-        out[i * N:(i + 1) * N] = b
-        b = damp * 0.5 * (b + np.roll(b, -1))
+
+    def _ring(b0, period_damp):
+        b = b0.copy()
+        out = np.empty(blocks * N)
+        for i in range(blocks):
+            out[i * N:(i + 1) * N] = b
+            b = period_damp * 0.5 * (b + np.roll(b, -1))
+        return out[:n]
+
+    out = _ring(exc, damp)
+    if N < 600:
+        # v3.1.7: ДВОЙНОЙ СТРОЙ балалайки (вторая струна пары, период
+        # +1 выборка) + деревянный корпусный резонанс — как в музыке v3.1.6
+        b2 = np.concatenate([exc[1:], exc[:1] * 0.9])
+        out2 = _ring(b2, damp)
+        out = 0.74 * out + 0.42 * out2
+        out = out + 0.22 * fft_lp(out, 380)
     return vel * fft_lp(out[:n], lp)
 
 
