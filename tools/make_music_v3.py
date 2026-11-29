@@ -139,29 +139,39 @@ def bell(f, dur, vel=0.3):
     return vel * fft_lp(out * env_ar(n, 0.004, dur * 0.7), 3400)
 
 
-def ks_pluck(f, dur, vel=1.0, damp=0.996, lp=8000, pick=0.28):
-    """Karplus-Strong: физмодель щипковой струны. Возбуждение — шум с
-    комом позиции щипка; каждый период сигнал сглаживается и глохнет —
-    естественный спад, у высоких струн быстрее (как в жизни)."""
+def ks_pluck(f, dur, vel=1.0, damp=0.996, lp=8000, pick=0.15, course=True):
+    """Балалайка-прима (Karplus-Strong): ДВОЙНОЙ СТРОЙ — пара расстроенных
+    струн (второй слой на N+1 период, живой хорус-звон), деревянный
+    резонанс корпуса (низкий оверлей), яркий щипок у подставки."""
     N = max(2, int(SR / f))
     exc = rng.standard_normal(N)
-    exc = fft_lp(exc, min(f * 5.0, lp))
+    exc = fft_lp(exc, min(f * 6.0, lp))
     d = max(1, int(N * pick))
-    exc[d:] -= exc[:-d] * 0.45
+    exc[d:] -= exc[:-d] * 0.4
     exc[:d] *= 0.45
-    # v3.0.8 «трям»: сшивка хвоста возбуждения с началом — без
-    # безступенчатого оборота буфера нет периодического щелчка
     m = min(N // 8, 24)
     if m > 0 and N - m > 0:   # у высоких нот период крошечный — без сшивки
         exc[N - m:] = np.linspace(exc[N - m], exc[0], m)
     n = int(dur * SR)
     blocks = (n + N - 1) // N
-    b = exc.copy()
-    out = np.empty(blocks * N)
-    for i in range(blocks):
-        out[i * N:(i + 1) * N] = b
-        b = damp * 0.5 * (b + np.roll(b, -1))
-    return vel * fft_lp(out[:n], 7000)
+
+    def _ring(b0, period_damp):
+        b = b0.copy()
+        out = np.empty(blocks * N)
+        for i in range(blocks):
+            out[i * N:(i + 1) * N] = b
+            b = period_damp * 0.5 * (b + np.roll(b, -1))
+        return out[:n]
+
+    out = _ring(exc, damp)
+    if course and N < 600:
+        # вторая струна пары: период +1 выборка (лёгкая расстройка)
+        b2 = np.concatenate([exc[1:], exc[:1] * 0.9])
+        out2 = _ring(b2, damp)
+        out = 0.74 * out + 0.42 * out2
+    # деревянный корпус: мягкий низкий резонанс поверх струны
+    out = out + 0.22 * fft_lp(out, 380)
+    return vel * fft_lp(out[:n], lp)
 
 
 def ks_bass(f, dur, vel=1.0, damp=0.9993, pick=0.42):
@@ -308,7 +318,8 @@ for cycle in range(2):
         ev.append((t0, drone(midi2f(bass_m), BAR * 1.05, 0.55 if i % 4 == 3 else 0.5), 0.0))
         k = (cycle * len(PROG) + i) % (len(MOTIF) // 3)
         for off, ni, dur, vel in MOTIF[k * 3: k * 3 + 3]:
-            sig = pluck(midi2f(SCALE[ni]), dur, vel)
+            sig = ks_pluck(midi2f(SCALE[ni]), dur, vel, damp=0.9975, lp=4200,
+                    pick=0.4, course=False)
             tt = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.3, 0.3))
             ev.append((tt, sig, pan))
@@ -375,11 +386,18 @@ for cycle in range(3):
         ev.append((t0 + 3.5 * BAR / 4.0, tick(0.06), -0.3))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
         for off, ni, dur, vel in MELO[k2 * 3: k2 * 3 + 3]:
-            sig = pluck(midi2f(SCALE[ni]), dur, vel)
-            tt = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
+            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах
+            f_m = midi2f(SCALE[ni])
+            tt0 = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.35, 0.35))
-            ev.append((tt, sig, pan))
-            ev.append((tt + 0.011, sig * 0.4, -pan))
+            n_str = 3 if dur >= 0.85 else 1
+            for k16 in range(n_str):
+                v2 = vel * (1.0 if k16 == 0 else 0.6)
+                sig = ks_pluck(f_m, dur / float(n_str) * 1.25, v2,
+                        damp=0.9955, lp=6500, pick=0.2)
+                ev.append((tt0 + k16 * dur / float(n_str), sig, pan))
+                ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
+                        sig * 0.4, -pan))
         # птицы: 1-2 щелчка в такте через такт, тише на 2-м круге
         if (cycle * len(PROG) + i) % 2 == 1:
             tt = t0 + rng.uniform(0.2, BAR - 0.4)
@@ -413,11 +431,18 @@ for cycle in range(3):
         ev.append((t0 + 2 * BAR / 4.0, thump(0.16), 0.1))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
         for off, ni, dur, vel in MELO[k2 * 3: k2 * 3 + 3]:
-            sig = pluck(midi2f(SCALE[ni]), dur, vel)
-            tt = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
+            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах
+            f_m = midi2f(SCALE[ni])
+            tt0 = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.35, 0.35))
-            ev.append((tt, sig, pan))
-            ev.append((tt + 0.011, sig * 0.4, -pan))
+            n_str = 3 if dur >= 0.85 else 1
+            for k16 in range(n_str):
+                v2 = vel * (1.0 if k16 == 0 else 0.6)
+                sig = ks_pluck(f_m, dur / float(n_str) * 1.25, v2,
+                        damp=0.9955, lp=6500, pick=0.2)
+                ev.append((tt0 + k16 * dur / float(n_str), sig, pan))
+                ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
+                        sig * 0.4, -pan))
         if (cycle * len(PROG) + i) % 2 == 0:
             tt = t0 + rng.uniform(0.2, BAR - 0.4)
             f0 = rng.uniform(2500, 3400)
@@ -462,11 +487,17 @@ for cycle in range(3):
         ev.append((t0, thump(0.2), -0.1))
         k3 = (cycle * len(PROG) + i) % (len(AUT_MELO) // 2)
         for off, ni, dur, vel in AUT_MELO[k3 * 2: k3 * 2 + 2]:
-            sig = pluck(midi2f(SCALE[ni]), dur, vel)
-            tt = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
+            f_m = midi2f(SCALE[ni])
+            tt0 = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.3, 0.3))
-            ev.append((tt, sig, pan))
-            ev.append((tt + 0.011, sig * 0.4, -pan))
+            n_str = 2 if dur >= 1.0 else 1
+            for k17 in range(n_str):
+                v2 = vel * (1.0 if k17 == 0 else 0.6)
+                sig = ks_pluck(f_m, dur / float(n_str) * 1.3, v2,
+                        damp=0.996, lp=5200, pick=0.4)
+                ev.append((tt0 + k17 * dur / float(n_str), sig, pan))
+                ev.append((tt0 + k17 * dur / float(n_str) + 0.011,
+                        sig * 0.4, -pan))
         if (cycle * len(PROG) + i) % 4 == 2:
             tt = t0 + rng.uniform(0.3, BAR - 0.5)
             f0 = rng.uniform(2200, 2900)
