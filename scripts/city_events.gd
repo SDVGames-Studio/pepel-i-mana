@@ -614,7 +614,7 @@ func _bld_name(type_id: String) -> String:
 func _night_amount() -> float:
 	var day_len := float(cfg["day_length"])
 	var nf := float(cfg["night_fraction"])
-	var fade := 8.0
+	var fade := 30.0   # v3.1.4: сумерки/рассвет плавные (8с были рывком)
 	var t := fmod(sim.time, day_len)
 	var night_start := day_len * (1.0 - nf)
 	if t >= night_start:
