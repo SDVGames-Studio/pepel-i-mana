@@ -195,6 +195,22 @@ def bell2(f, dur, vel=0.3):
     return vel * fft_lp((out + strike) * env_ar(n, 0.002, dur * 0.7), 3600)
 
 
+def crack(vel=0.4, fc=2800, dur=0.05):
+    """Хлопок/трещотка: короткий шумовой хлопок."""
+    n = int(dur * SR)
+    return vel * fft_lp(rng.standard_normal(n) * np.exp(-np.arange(n) / (SR * 0.009)), fc)
+
+
+def thump2(vel=0.5):
+    """Мембрана: тело с падением питча + звон обода + щелчок кожи."""
+    n = int(0.32 * SR)
+    t = np.arange(n) / SR
+    body = np.sin(2 * np.pi * np.cumsum(96 * np.exp(-t * 14) + 44) / SR) * np.exp(-t * 11)
+    ring = 0.3 * np.sin(2 * np.pi * 187 * t) * np.exp(-t * 24)
+    click = 0.25 * rng.standard_normal(n) * np.exp(-t * 80)
+    return vel * fft_lp(body + ring + click, 1100)
+
+
 def convolve_reverb(x, wet=0.26, tone=4200):
     """Свёрточный реверб: экспон. шумовой IR, lowpass, FFT-свёртка."""
     ir_len = int(2.1 * SR)
@@ -702,49 +718,66 @@ for cycle in range(4):
 render(os.path.join(MUS, "mus_boss_v3.wav"))
 
 # ---------------------------------------------------------------- праздник
-# v3.1.2: мелодия KS (старый аддитив был «одной клавишей»), «ои-ой»
-# аккордный подголосок тише и короче, риф живее.
-BPM = 100
+RNG_AFTER_FESTIVAL = {"bit_generator": "PCG64", "state": {"state": 221510228521353776148213599542369872737, "inc": 141175114031338290367143764666070095369}, "has_uint32": 0, "uinteger": 0}
+# v3.1.3 (референс заказчика: DF «Tavern Song» — тавернная пьют-песня):
+# 144 BPM, ре-минор с доминантой Си-мажор, «ой-пах» (бас 1-3, аккорд 2-4),
+# хлопки, цепкая перекличка фраз, балалаечные пробеги. Свой RNG (frng) —
+# глобальный восстановлен к состоянию после старого праздника, ночь/день
+# байт-в-байт.
+BPM = 144
 BAR = 4 * 60.0 / BPM
 PROG = [
-    ("C", [48, 52, 55]), ("F", [41, 48, 53]), ("G", [43, 47, 50]), ("C", [48, 52, 55]),
-    ("Am", [45, 52, 57]), ("F", [41, 48, 53]), ("G", [43, 47, 50]), ("C", [48, 52, 55]),
+    ("D", [50, 53, 57]), ("C", [48, 52, 55]), ("B", [46, 53, 58]), ("A", [45, 49, 52]),
 ]
-BASS = {"C": 36, "F": 41, "G": 43, "Am": 33}
-SCALE = [72, 74, 76, 79, 81, 84]
-FEST = [
-    (0.0, 0, 0.5, 0.36), (0.5, 1, 0.45, 0.3), (1.0, 2, 0.45, 0.34), (2.0, 3, 0.5, 0.36),
-    (3.0, 2, 0.45, 0.3), (3.5, 1, 0.45, 0.28),
-    (0.0, 2, 0.45, 0.34), (1.0, 3, 0.45, 0.3), (2.0, 4, 0.5, 0.36), (3.5, 3, 0.45, 0.28),
-    (0.5, 3, 0.45, 0.3), (1.5, 2, 0.45, 0.3), (2.5, 1, 0.45, 0.3), (3.0, 0, 0.6, 0.36),
-    (0.0, 4, 0.5, 0.36), (1.5, 3, 0.45, 0.3), (2.0, 2, 0.45, 0.3), (3.5, 2, 0.45, 0.28),
-    (0.0, 5, 0.6, 0.38), (2.0, 4, 0.5, 0.32), (3.0, 3, 0.45, 0.3),
-    (0.5, 2, 0.45, 0.3), (1.5, 3, 0.45, 0.3), (2.5, 4, 0.5, 0.36), (3.0, 5, 0.6, 0.38),
-]
+BASS = {"D": 38, "C": 36, "B": 34, "A": 33}
+SCALE = [62, 63, 65, 67, 69, 70, 73, 74]   # ре-гармонический
+frng = np.random.default_rng(4417)
+state_save = rng.bit_generator.state
 ev = []
 total = 0.0
-for cycle in range(3):
-    for i, (root, chord) in enumerate(PROG):
-        t0 = (cycle * len(PROG) + i) * BAR
-        total = t0 + BAR
-        ev.append((t0, ks_bass(midi2f(BASS[root]), BAR * 0.5, 0.55, damp=0.9965, pick=0.2), 0.0))
-        ev.append((t0 + BAR / 2.0, ks_bass(midi2f(BASS[root] + 12), BAR * 0.45, 0.4,
-                damp=0.9965, pick=0.2), 0.0))
-        for b in range(2):
-            ev.append((t0 + b * BAR / 2.0, thump2(0.24), 0.0))
-        for b in range(8):
-            if b % 2 == 1:
-                ev.append((t0 + b * BAR / 8.0, tick(0.06), 0.4 if b < 4 else -0.4))
-        # подголосок: короткий аккордный штрих на слабую долю, тихо
+# фразы: (доля, индекс SCALE, длительность) — перекличка A A' B A A' B C A'
+PH = {
+    "A": [(0.0, 0, 0.3), (0.5, 2, 0.3), (1.0, 4, 0.35), (2.0, 3, 0.35), (3.0, 2, 0.35)],
+    "A2": [(0.0, 0, 0.3), (0.5, 2, 0.3), (1.0, 4, 0.35), (2.0, 5, 0.35), (3.0, 4, 0.35)],
+    "B": [(0.0, 7, 0.3), (0.5, 6, 0.3), (1.0, 4, 0.35), (2.0, 3, 0.3), (2.5, 2, 0.3),
+          (3.0, 3, 0.35)],
+    "C": [(0.0, 3, 0.35), (1.0, 2, 0.35), (2.0, 1, 0.35), (3.0, 0, 0.45)],
+}
+ORDER = ["A", "A2", "B", "A", "A2", "B", "C", "A2"]
+for bar_i in range(32):
+    i = bar_i % 4
+    root, chord = PROG[i]
+    t0 = bar_i * BAR
+    total = t0 + BAR
+    # «ой»: бас на 1 и 3
+    ev.append((t0, ks_bass(midi2f(BASS[root]), BAR * 0.5, 0.6, damp=0.9965, pick=0.15), 0.0))
+    ev.append((t0 + BAR / 2.0, ks_bass(midi2f(BASS[root] + 7), BAR * 0.5, 0.45,
+            damp=0.9965, pick=0.15), 0.0))
+    # «пах»: аккорд-щипок на 2 и 4
+    for b in (1, 3):
         for j, m in enumerate(chord):
-            ev.append((t0 + BAR / 2.0 + 0.02 * j, ks_pluck(midi2f(m + 12), 0.25, 0.18,
-                    damp=0.993, lp=4800, pick=0.15), -0.2 + 0.2 * j))
-        k11 = (cycle * len(PROG) + i) % len(FEST)
-        for off, ni, dur, vel in FEST[k11 * 4: k11 * 4 + 4]:
-            sig = ks_pluck(midi2f(SCALE[ni]), dur, vel, damp=0.995, lp=6500, pick=0.3)
-            tt = t0 + off * BAR / 4.0 + float(rng.uniform(-0.01, 0.01))
-            ev.append((tt, sig, float(rng.uniform(-0.3, 0.3))))
+            ev.append((t0 + b * BAR / 4.0 + 0.015 * j, ks_pluck(midi2f(m + 12), 0.22,
+                    0.3, damp=0.9925, lp=5200, pick=0.12), -0.25 + 0.25 * j))
+    # хлопки на 2 и 4
+    ev.append((t0 + BAR / 4.0, crack(0.3, 2800, 0.05), 0.3))
+    ev.append((t0 + 3 * BAR / 4.0, crack(0.3, 2600, 0.05), -0.3))
+    ev.append((t0, thump2(0.3), 0.0))
+    # мелодия
+    phrase = PH[ORDER[bar_i % 8]]
+    for off, ni, dur in phrase:
+        sig = ks_pluck(midi2f(SCALE[ni]), dur, float(frng.uniform(0.3, 0.4)),
+                damp=0.9955, lp=6800, pick=0.2)
+        tt = t0 + off * BAR / 4.0 + float(frng.uniform(-0.012, 0.012))
+        ev.append((tt, sig, float(frng.uniform(-0.3, 0.3))))
+    # балалаечный пробег на конце каждого 4-го такта
+    if bar_i % 4 == 3:
+        for k14, ni in enumerate((0, 2, 4, 6)):
+            ev.append((t0 + (3 + k14 * 0.25) * BAR / 4.0,
+                       ks_pluck(midi2f(SCALE[ni]), 0.22, 0.28, damp=0.994, lp=6800,
+                               pick=0.12), 0.2 * np.sin(k14)))
 render(os.path.join(MUS, "mus_festival_v3.wav"))
+import json as _json
+rng.bit_generator.state = RNG_AFTER_FESTIVAL
 
 # ---------------------------------------------------------------- ночь города
 # v3.1.2: ночь была пустой — добавлены второе держание, тихий перебор
