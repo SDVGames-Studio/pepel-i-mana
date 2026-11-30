@@ -73,22 +73,38 @@ def arp_bar(events, t0, chord, BAR, vel, wide=0.5, up=True):
         seq = seq[::-1]
     for k, m in enumerate(seq):
         events.append((t0 + k * BAR / 8.0 + float(rng.uniform(-0.012, 0.012)),
-                       pluck(midi2f(m), 2.2, vel * float(rng.uniform(0.85, 1.15))),
+                       ks_pluck(midi2f(m), 2.2, vel * float(rng.uniform(0.85, 1.15)),
+                                damp=0.998, lp=5200, pick=0.3, course=False),
                        (-wide if k % 2 == 0 else wide) * float(rng.uniform(0.7, 1.0))))
 
-def pad_voice(f, dur, vel=1.0):
-    """Мягкий пэд: 3 детюна, тёплые гармоники, LFO дыхания."""
+def gudok(f, dur, vel=0.8):
+    """Гудок (низкая волынка/гудок гуслей) — натуральный аналог старого
+    синтетического drone(): Karplus-Strong по низкой струне с очень медленным
+    спадом + деревянный корпус + лёгкое дыхание. Без «бум уб» — это тон, а не
+    удар."""
     n = int(dur * SR)
     t = np.arange(n) / SR
-    v = np.zeros(n)
-    for det in (-2.4, 0.0, 2.2):
-        fd = f * 2 ** (det / 1200.0)
-        v += np.sin(2 * np.pi * fd * t) \
-            + 0.32 * np.sin(2 * np.pi * 2 * fd * t + 1.3) \
-            + 0.11 * np.sin(2 * np.pi * 3 * fd * t + 0.6)
-    v /= 3.0
-    lfo = 1.0 + 0.08 * np.sin(2 * np.pi * 0.11 * t + f * 0.01)
-    return vel * fft_lp(v * env_ar(n, min(1.9, dur * 0.32), min(2.3, dur * 0.38)), 2400) / 1.6
+    out = ks_pluck(f, dur, 1.0, damp=0.9994, lp=1500, pick=0.42, course=True)
+    # дыхание: медленная волна громкости (как меха)
+    out *= 0.82 + 0.18 * np.sin(2 * np.pi * 0.11 * t + f * 0.01)
+    # мягкая атака — гудок не «стартует», а НАСТУПАЕТ
+    out *= env_ar(n, min(0.9, dur * 0.22), min(1.4, dur * 0.3))
+    return vel * fft_lp(out, 900)
+
+
+def pad_voice(f, dur, vel=1.0):
+    """Струнный хор (натуральный аналог старой синт. подушки): три
+    KS-струны внахлёст, расстроенные на центы, мягкая атака — «гнездо»
+    звука, а не сумма синусов. Дыхание — медленной волной."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    out = np.zeros(n)
+    for det, a in ((-7.0, 0.7), (0.0, 1.0), (6.0, 0.7)):
+        out += a * ks_pluck(f * 2 ** (det / 1200.0), dur, 1.0,
+                damp=0.9991, lp=2600, pick=0.45, course=False)[:n]
+    out /= 2.4
+    out *= 0.86 + 0.14 * np.sin(2 * np.pi * 0.09 * t + f * 0.01)
+    return vel * fft_lp(out * env_ar(n, min(1.6, dur * 0.3), min(2.0, dur * 0.36)), 3200)
 
 
 def drone(f, dur, vel=0.8):
@@ -315,7 +331,7 @@ for cycle in range(2):
         # гусли-перебор: несколько струн звенят внахлёст весь такт
         arp_bar(ev, t0, chord, BAR, 0.16, wide=0.45, up=(i % 2 == 0))
         bass_m = BASS[root] + (7 if i % 4 == 3 else 0)
-        ev.append((t0, drone(midi2f(bass_m), BAR * 1.05, 0.55 if i % 4 == 3 else 0.5), 0.0))
+        ev.append((t0, gudok(midi2f(bass_m), BAR * 1.05, 0.5 if i % 4 == 3 else 0.46), 0.0))
         k = (cycle * len(PROG) + i) % (len(MOTIF) // 3)
         for off, ni, dur, vel in MOTIF[k * 3: k * 3 + 3]:
             sig = ks_pluck(midi2f(SCALE[ni]), dur, vel, damp=0.9975, lp=4200,
@@ -327,7 +343,7 @@ for cycle in range(2):
             ev.append((tt + 0.011, sig * 0.42, -pan))
         # редкий тёплый колокол на сильную долю каждого 4-го такта
         if i % 4 == 2:
-            ev.append((t0, pluck(midi2f(SCALE[4]) * 0.5, 3.5, 0.16), -0.15))
+            ev.append((t0, bell2(midi2f(SCALE[4]) * 0.5, 3.5, 0.2), -0.15))
 render(os.path.join(MUS, "mus_menu_v3.wav"))
 
 # ---------------------------------------------------------------- весна
@@ -378,10 +394,10 @@ for cycle in range(3):
             ev.append((t0 + 0.045 * j, pad_voice(midi2f(m), BAR * 1.04 - 0.045 * j, 0.36), -0.35 + 0.35 * j))
         arp_bar(ev, t0, chord, BAR, 0.19, wide=0.5, up=(i % 2 == 0))
         bass_m = BASS[root] + (7 if i % 4 == 3 else 0)
-        ev.append((t0, drone(midi2f(bass_m), BAR * 1.04, 0.42 if i % 4 == 3 else 0.5), 0.0))
+        ev.append((t0, gudok(midi2f(bass_m), BAR * 1.04, 0.4 if i % 4 == 3 else 0.46), 0.0))
         # обрядовый барабан: сильная доля + мягкая третья
-        ev.append((t0, thump(0.42), -0.1))
-        ev.append((t0 + 2 * BAR / 4.0, thump(0.2), 0.1))
+        ev.append((t0, thump2(0.3), -0.1))
+        ev.append((t0 + 2 * BAR / 4.0, thump2(0.15), 0.1))
         ev.append((t0 + 1.5 * BAR / 4.0, tick(0.07), 0.3))
         ev.append((t0 + 3.5 * BAR / 4.0, tick(0.06), -0.3))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
@@ -426,9 +442,9 @@ for cycle in range(3):
             ev.append((t0 + 0.045 * j, pad_voice(midi2f(m), BAR * 1.04 - 0.045 * j, 0.36), -0.35 + 0.35 * j))
         arp_bar(ev, t0, chord, BAR, 0.2, wide=0.5, up=(i % 2 == 0))
         bass_m = BASS[root] + (7 if i % 4 == 3 else 0)
-        ev.append((t0, drone(midi2f(bass_m), BAR * 1.04, 0.42 if i % 4 == 3 else 0.5), 0.0))
-        ev.append((t0, thump(0.3), -0.1))
-        ev.append((t0 + 2 * BAR / 4.0, thump(0.16), 0.1))
+        ev.append((t0, gudok(midi2f(bass_m), BAR * 1.04, 0.4 if i % 4 == 3 else 0.46), 0.0))
+        ev.append((t0, thump2(0.22), -0.1))
+        ev.append((t0 + 2 * BAR / 4.0, thump2(0.12), 0.1))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
         for off, ni, dur, vel in MELO[k2 * 3: k2 * 3 + 3]:
             # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах
@@ -483,8 +499,8 @@ for cycle in range(3):
             ev.append((t0 + 0.045 * j, pad_voice(midi2f(m), BAR * 1.04 - 0.045 * j, 0.4), -0.35 + 0.35 * j))
         arp_bar(ev, t0, chord, BAR, 0.15, wide=0.45, up=(i % 2 == 0))
         bass_m = BASS[root] + (7 if i % 4 == 3 else 0)
-        ev.append((t0, drone(midi2f(bass_m), BAR * 1.04, 0.42 if i % 4 == 3 else 0.5), 0.0))
-        ev.append((t0, thump(0.2), -0.1))
+        ev.append((t0, gudok(midi2f(bass_m), BAR * 1.04, 0.4 if i % 4 == 3 else 0.46), 0.0))
+        ev.append((t0, thump2(0.15), -0.1))
         k3 = (cycle * len(PROG) + i) % (len(AUT_MELO) // 2)
         for off, ni, dur, vel in AUT_MELO[k3 * 2: k3 * 2 + 2]:
             f_m = midi2f(SCALE[ni])
