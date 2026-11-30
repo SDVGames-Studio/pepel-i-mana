@@ -18,15 +18,19 @@ func debug_music() -> Dictionary:
 
 
 func _process(delta: float) -> void:
+	# v3.2.0: фейд музыки и слои — ПЛАВНО, каждый кадр (по тику раз в 0.4с
+	# кроссфейд шёл лесенкой в треть за шаг); выбор трека — по-прежнему
+	# на редком тике: пересборка состояния дорогая, а трек не меняется часто.
+	SfxLib.smooth_tick(delta)
 	_t += delta
 	if _t < 0.4:
 		return
 	_t = 0.0
-	SfxLib.director_tick(_t, _compute_state())
+	SfxLib.director_tick(_compute_state())
 
 
 func _compute_state() -> Dictionary:
-	var st := {"scene": "menu", "amb": "", "night": false, "raid": false,
+	var st := {"scene": "menu", "night": false, "raid": false,
 			"boss": false, "dark_biome": false, "busy": false, "festival": false}
 	var cs := get_tree().current_scene
 	if cs == null:
@@ -46,10 +50,8 @@ func _compute_state() -> Dictionary:
 			# v3.0.4: сезон -> сезонный трек города (data/music.json -> seasons)
 			if sim.has_method("season"):
 				st["season"] = String(sim.season())
-			st["amb"] = "storm" if sim.storm_state != "" else ""
 	elif path.ends_with("dungeon.gd"):
 		st["scene"] = "dungeon"
-		st["amb"] = "dungeon"
 		var biome: Variant = cs.get("biome")
 		if biome is Dictionary:
 			var bid := String((biome as Dictionary).get("id", ""))
@@ -67,8 +69,6 @@ func _compute_state() -> Dictionary:
 					break
 	elif path.ends_with("world.gd"):
 		st["scene"] = "world"
-		st["amb"] = "day"
 	elif path.ends_with("main_menu.gd"):
 		st["scene"] = "menu"
-		st["amb"] = "day"
 	return st

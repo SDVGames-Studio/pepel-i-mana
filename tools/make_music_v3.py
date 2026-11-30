@@ -415,11 +415,6 @@ for cycle in range(3):
                 ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
                         sig * 0.4, -pan))
         # птицы: 1-2 щелчка в такте через такт, тише на 2-м круге
-        if (cycle * len(PROG) + i) % 2 == 1:
-            tt = t0 + rng.uniform(0.2, BAR - 0.4)
-            f0 = rng.uniform(2400, 3300)
-            ev.append((tt, chirp(f0, f0 * rng.uniform(1.25, 1.5), vel=0.055 if cycle else 0.075),
-                       rng.uniform(-0.6, 0.6)))
 render(os.path.join(MUS, "mus_city_spring_v3.wav"))
 
 # ---------------------------------------------------------------- лето
@@ -459,10 +454,6 @@ for cycle in range(3):
                 ev.append((tt0 + k16 * dur / float(n_str), sig, pan))
                 ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
                         sig * 0.4, -pan))
-        if (cycle * len(PROG) + i) % 2 == 0:
-            tt = t0 + rng.uniform(0.2, BAR - 0.4)
-            f0 = rng.uniform(2500, 3400)
-            ev.append((tt, chirp(f0, f0 * rng.uniform(1.3, 1.55), vel=0.07), rng.uniform(-0.6, 0.6)))
 render(os.path.join(MUS, "mus_city_summer_v3.wav"))
 
 # ---------------------------------------------------------------- осень
@@ -514,10 +505,6 @@ for cycle in range(3):
                 ev.append((tt0 + k17 * dur / float(n_str), sig, pan))
                 ev.append((tt0 + k17 * dur / float(n_str) + 0.011,
                         sig * 0.4, -pan))
-        if (cycle * len(PROG) + i) % 4 == 2:
-            tt = t0 + rng.uniform(0.3, BAR - 0.5)
-            f0 = rng.uniform(2200, 2900)
-            ev.append((tt, chirp(f0, f0 * rng.uniform(1.2, 1.4), vel=0.045), rng.uniform(-0.5, 0.5)))
 render(os.path.join(MUS, "mus_city_autumn_v3.wav"))
 
 # ---------------------------------------------------------------- зима

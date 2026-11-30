@@ -47,18 +47,19 @@ func _test_sfx() -> void:
 	_check(SfxLib.track_for({"scene": "city", "festival": true}) == "mus_festival_v3",
 			"праздник — своя пьеса v3")
 
-	# 2) амбиент и музыкальные стемы
+	# 2) амбиенты УБРАНЫ (v3.2.0, приказ заказчика: в игре только недавно
+	#    сгенерированные треки и звуки действий — без шумовых кроватей и птиц)
 	for want in ["amb_day", "amb_night", "amb_dungeon", "amb_raid", "amb_storm"]:
-		_check(_wav_ok("res://assets/audio/amb/%s.wav" % want),
-				"амбиент на месте: %s" % want)
+		_check(not _wav_ok("res://assets/audio/amb/%s.wav" % want),
+				"v3.2.0: амбиент убран из игры: %s" % want)
+	_check(not (cfg.get("ambience", {}) as Dictionary).has("day"),
+			"v3.2.0: секция ambience пуста в манифесте")
 	for mus in ["mus_menu_v3", "mus_city_day_v3", "mus_city_night_v3", "mus_world_v3",
 			"mus_dungeon_base_v3", "mus_dungeon_dark_v3", "mus_boss_v3", "mus_festival_v3",
 			"mus_battle_v3", "mus_city_spring_v3", "mus_city_summer_v3",
-			"mus_city_autumn_v3", "mus_city_winter_v3", "mus_battle_v3"]:
+			"mus_city_autumn_v3", "mus_city_winter_v3"]:
 		_check(_wav_ok("res://assets/audio/music/%s.wav" % mus),
 				"музыкальный стем на месте: %s" % mus)
-	_check(_wav_ok("res://assets/audio/amb/amb_raid.wav"),
-			"амбиент тревоги на месте (слои сняты — барабаны в mus_battle_v3)")
 
 	# 3) шины и пул создаются, play в headless не падает
 	SfxLib.ensure()

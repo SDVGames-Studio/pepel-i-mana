@@ -4,9 +4,12 @@ extends Object
 ## Вся логика — СТАТИКА: вызовы SfxLib.play(...) безопасны в любом
 ## контексте (в headless-тестах автозагрузок нет — пул создаётся лениво
 ## под текущий SceneTree, headless-драйвер аудио молчит).
-## Шины: Master / Music / SFX / UI / Ambient; громкости — user://audio_settings.json.
+## Шины: Master / Music / SFX / UI / Ambient (Ambient пуста — амбиент-лупы
+## убраны в v3.2.0, шина оставлена для совместимости настроек);
+## громкости — user://audio_settings.json.
 ## Музыкальный директор (состояния/переходы/слои) — data/music.json +
-## SfxLib.director_tick(delta, state), тикает из sfx_director.gd (автозагрузка).
+## SfxLib.director_tick(state) — выбор трека (редкий тик) и SfxLib.smooth_tick(delta)
+## — кроссфейд/слои каждый кадр; зовёт sfx_director.gd (автозагрузка).
 
 const MANIFEST := "res://data/music.json"
 const SETTINGS := "user://audio_settings.json"
@@ -19,9 +22,8 @@ static var _music_a: AudioStreamPlayer = null
 static var _music_b: AudioStreamPlayer = null
 static var _music_active: AudioStreamPlayer = null
 static var _music_track := ""
+static var _last_state: Dictionary = {}   # v3.2.0: состояние последнего director_tick — для smooth_tick
 static var _fade_t := 1.0
-static var _amb: AudioStreamPlayer = null
-static var _amb_id := ""
 static var _layers: Dictionary = {}       # id слоя -> AudioStreamPlayer
 static var _layer_target: Dictionary = {}
 static var _vol := {"Master": 1.0, "Music": 0.75, "SFX": 0.9, "UI": 0.8, "Ambient": 0.7}
@@ -68,7 +70,6 @@ static func ensure() -> void:
 	_music_a = _mk_player(root, "Music")
 	_music_b = _mk_player(root, "Music")
 	_music_active = _music_a
-	_amb = _mk_player(root, "Ambient")
 	# v1.65.1 фикс: «layers» в манифесте — МАССИВ id (было .keys() на массиве —
 	# крэш ensure() посреди инициализации = полная тишина в игре)
 	for layer_id in _cfg.get("layers", []):
@@ -125,17 +126,26 @@ static func event(ev_type: String) -> void:
 
 ## state: {"scene": "menu"|"city"|"dungeon"|"world", "night": bool,
 ## "raid": bool, "boss": bool, "dark_biome": bool, "busy": bool,
-## "festival": bool, "amb": "day"|"night"|"dungeon"|"storm"}
-static func director_tick(delta: float, state: Dictionary) -> void:
+## "festival": bool}
+## Выбор трека: мгновенное решение по состоянию (вызывается реже — раз в 0.4с).
+static func director_tick(state: Dictionary) -> void:
 	ensure()
 	if _cfg.is_empty() or _root() == null:
 		return
 	var track := track_for(state)
 	if track != _music_track:
 		_switch_music(track)
-	_amb_tick(state)
-	_layers_tick(state, delta)
+	_last_state = state
+
+
+## Плавные процессы — КАЖДЫЙ КАДР: кроссфейд музыки и громкости слоёв.
+## v3.2.0: раньше их тикал director_tick с delta, которую директор
+## обнулял ДО вызова (всегда 0.0) — кроссфейд не двигался никогда.
+static func smooth_tick(delta: float) -> void:
+	if _cfg.is_empty():
+		return
 	_fade_tick(delta)
+	_layers_tick(_last_state, delta)
 
 
 ## Карта состояние -> трек (чистая функция — тестируется headless).
@@ -201,31 +211,6 @@ static func _fade_tick(delta: float) -> void:
 	else:
 		if _music_active != null:
 			_music_active.volume_db = linear_to_db(_vol.get("Music", 0.75))
-
-
-static func _amb_tick(state: Dictionary) -> void:
-	var want := String(state.get("amb", ""))
-	if want == "":
-		want = "dungeon" if String(state.get("scene", "")) == "dungeon" \
-				else ("night" if bool(state.get("night", false)) else "day")
-	var amb_list: Dictionary = _cfg.get("ambience", {})
-	var file := String(amb_list.get(want, ""))
-	if file == "":
-		return
-	if _amb_id != want:
-		if _amb == null or not _amb.is_inside_tree():
-			return   # v1.65.1: deferred — вернёмся на следующем тике
-		_amb_id = want
-		var stream := _stream("assets/audio/amb/%s" % file, true)
-		if stream != null and _amb != null:
-			_amb.stream = stream
-			_amb.volume_db = linear_to_db(_vol.get("Ambient", 0.7))
-			_amb.play()
-	# тревога: слой барабанов поверх амбиента
-	var raid_p: AudioStreamPlayer = _layers.get("raid_drums")
-	if raid_p != null:
-		var on := bool(state.get("raid", false))
-		_layer_target["raid_drums"] = 0.8 if on else 0.0
 
 
 static func _layers_tick(state: Dictionary, delta: float) -> void:

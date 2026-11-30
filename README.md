@@ -1,4 +1,4 @@
-# Пепел и Благодать — v3.1.9
+# Пепел и Благодать — v3.2.0
 
 [![Тесты](https://github.com/SDVGames-Studio/pepel-i-mana/actions/workflows/tests.yml/badge.svg)](https://github.com/SDVGames-Studio/pepel-i-mana/actions/workflows/tests.yml)
 

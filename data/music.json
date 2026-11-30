@@ -196,12 +196,6 @@
     "mus_city_night_v3",
     "mus_city_day_v3"
   ],
-  "ambience": {
-    "day": "amb_day.wav",
-    "night": "amb_night.wav",
-    "dungeon": "amb_dungeon.wav",
-    "storm": "amb_storm.wav"
-  },
   "states": {
     "menu": {
       "music": "mus_menu_v3",
