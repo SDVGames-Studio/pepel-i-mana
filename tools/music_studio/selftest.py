@@ -46,6 +46,19 @@ for name, (gen, lo, hi, _gain) in INSTRUMENTS.items():
     cents = pitch_cents(gen(midi_hz(midi), 1.0), midi_hz(midi))
     check(abs(cents) <= 12, f"{name}: {cents:+.0f} центов от ноты {midi}")
 
+print("== настоящие записи ==")
+from synth import real_names, real_instrument  # noqa: E402
+real = real_names()
+check(bool(real), f"банки записей найдены: {', '.join(real) if real else 'нет (всё синтез)'}")
+balalaika = real_instrument("Балалайка")
+if balalaika is not None:
+    wav = balalaika.note(69, 0.9, 0.5)[:, 0]
+    cents = pitch_cents(wav[: int(1.5 * SR)], midi_hz(69))
+    check(abs(cents) <= 15, f"балалайка (запись): нота A4 — {cents:+.0f} центов")
+    for name in real:
+        voice = real_instrument(name).note(72, 0.8, 0.3)
+        check(0.3 <= float(np.abs(voice).max()) <= 1.3, f"{name} (запись): нота 72 — пик {float(np.abs(voice).max()):.2f}")
+
 print("== сцены: длина, уровень, шов ==")
 reset_cache()
 for preset in PRESETS:

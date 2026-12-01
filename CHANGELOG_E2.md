@@ -5138,3 +5138,23 @@ README.md.**
 **Файлы: tools/music_studio/{synth,compose,presets,app,selftest}.py,
 README.md, .gdignore, studio.ico; tools/make_music_studio.py.** Игра
 не менялась.
+
+## Кузница мелодий: настоящие инструменты (2026-12-01, без смены версии)
+
+Заказчик попросил настоящие инструменты вместо синтеза. Балалайка, гусли и гармонь
+теперь играют свободными банками записей (лицензии и указание авторов —
+tools/music_studio/BANKS.md: «Balalaika soundfont» Levi Diniz и «Perepyolochka
+Gusli soundfont» Lime — CC BY 3.0, «Castelfidardo Accordion 2» Simone Piervergili —
+public domain; суммы SHA-256 сверены с каталогом). Банки в репозиторий не входят,
+лежат в G:\Users\arhim\MusicTools\sf2; без банка инструмент синтезируется, как раньше.
+Новые модули: sf2bank.py (чтение SoundFont 2), sf2play.py (упрощённый проигрыватель:
+диапазоны, корневая нота, передискретизация, лупы, огибающая, панорама; для гуслей —
+правило выбора штриха). В окне студии видно, что «(запись)», а что «(синтез)».
+
+Проверка числом (selftest, всё зелёное): балалайка-запись A4 — 0 центов; нота 72 у
+трёх банков — пик 0,88; 13 сцен с записями — длина/уровень/шов в норме; рендер сцены
+5–10 с. Предпросмотры обновлены в build/audio_preview/music_studio (плюс
+демо_балалайка_запись_и_синтез.wav). Игровые треки не тронуты.
+
+**Файлы: tools/music_studio/{sf2bank,sf2play,synth,compose,app,selftest}.py,
+README.md, BANKS.md.** Игра не менялась.

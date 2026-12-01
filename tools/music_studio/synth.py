@@ -277,8 +277,34 @@ def reset_cache() -> None:
     _cache.clear()
 
 
+_real: dict = {}
+
+
+def real_instrument(name: str):
+    """A bank with real recordings of this instrument, if one is installed (sf2play.py).
+
+    Балалайка, гусли and гармонь have banks; without a bank the synthesized version is used.
+    """
+    if name not in _real:
+        try:
+            import sf2play
+            _real[name] = sf2play.available().get(name) or False
+        except Exception:  # noqa: BLE001 - no banks / broken bank: fall back to synthesis
+            _real[name] = False
+    return _real[name] or None
+
+
+def real_names() -> list[str]:
+    """Studio instruments for which a real-recording bank is installed."""
+    return [n for n in INSTRUMENTS if real_instrument(n) is not None]
+
+
 def track(instrument: str, notes: list[Note], length: float, gain: float = 1.0) -> np.ndarray:
-    """Render notes into a mono float32 buffer of `length` seconds."""
+    """Render notes into a mono float32 buffer of `length` seconds
+    (stereo (n, 2) for instruments played from real-recording banks)."""
+    real = real_instrument(instrument)
+    if real is not None:
+        return real.track(notes, length, gain * INSTRUMENTS[instrument][3])
     out = np.zeros(int(length * SR) + SR, dtype="float32")
     inst_gain = INSTRUMENTS[instrument][3] * gain
     sustained = instrument in SUSTAINED

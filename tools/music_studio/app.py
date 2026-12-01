@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from compose import TONICS, compose, render  # noqa: E402
 from presets import PRESETS  # noqa: E402
-from synth import INSTRUMENTS, PERCUSSION, resample  # noqa: E402
+from synth import INSTRUMENTS, PERCUSSION, real_instrument, real_names, resample  # noqa: E402
 
 ROOT = HERE.parents[1]
 MUSIC_DIR = ROOT / "assets" / "audio" / "music"
@@ -164,6 +164,9 @@ class Studio(tk.Tk):
         ttk.Label(bar, textvariable=self.status, style="Muted.TLabel").pack(side="left")
         self.prog = ttk.Progressbar(bar, mode="indeterminate", length=140)
         self.prog.pack(side="right")
+        found = real_names()
+        self.status.set(("Настоящие записи: " + ", ".join(found).lower() + "; остальные инструменты синтезированы")
+                        if found else "Банки записей не найдены — все инструменты синтезированы (см. BANKS.md)")
         self._describe()
 
     # -- helpers ----------------------------------------------------------------
@@ -228,7 +231,9 @@ class Studio(tk.Tk):
             try:
                 tune = compose(preset, seed=args[0], bpm=args[1], tonic=args[2], lead=args[3], seconds=args[4], drums=args[5])
                 audio = render(tune)
-                instruments = " · ".join(dict.fromkeys(i for i, *_ in tune.tracks))
+                instruments = " · ".join(dict.fromkeys(
+                    i + (" (запись)" if real_instrument(i) else "" if i in PERCUSSION else " (синтез)")
+                    for i, *_ in tune.tracks))
                 info = (f"{tune.bpm} bpm   {tune.key}   ведущий — {tune.lead}\n"
                         f"Лад: {tune.mode}   Длина: {len(audio) / 44100:.1f} с   Луп без шва\n\n"
                         f"Инструменты: {instruments}\n"

@@ -336,7 +336,11 @@ def render(tune: Tune):
     right = np.zeros(n, dtype="float32")
     for instrument, notes, pan, gain in tune.tracks:
         mono = track(instrument, notes, tune.seconds, gain)
-        if instrument in PERCUSSION or instrument in ("Бас", "Гудок"):
+        if mono.ndim == 2:  # real-recording instrument: already stereo
+            n = min(len(mono), len(left))
+            left[:n] += mono[:n, 0]
+            right[:n] += mono[:n, 1]
+        elif instrument in PERCUSSION or instrument in ("Бас", "Гудок"):
             left += mono * (1 - pan)
             right += mono * pan
         else:
