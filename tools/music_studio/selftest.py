@@ -81,6 +81,33 @@ other = render(compose(PRESETS[0], seed=8))
 check(first.tobytes() == again.tobytes(), "одно зерно -> одинаковый трек")
 check(first.tobytes() != other.tobytes(), "другое зерно -> другой трек")
 
+print("== правка части трека ==")
+import copy  # noqa: E402
+from compose import remove_melody, rewrite_melody  # noqa: E402
+from mixer import Section, Sound, mix_render  # noqa: E402
+tune = compose(PRESETS[2], seed=1)
+snapshot = copy.deepcopy(tune.tracks)
+rewrite_melody(tune, 4, 6, subseed=11)
+m, bps = tune.recipe.meter, tune.recipe.beats_per_sec
+t0, t1 = 4 * m / bps, 6 * m / bps
+sig = lambda n: (round(n.start, 4), round(n.dur, 4), n.midi)
+outside = [n for n, o in zip(tune.tracks[0][1], snapshot[0][1]) if sig(n) != sig(o) and not t0 <= n.start < t1]
+check(not outside and tune.tracks[0][1] != snapshot[0][1] and tune.tracks[1:] == snapshot[1:],
+      "пересочинение тактов 4–6 меняет мелодию только внутри них")
+remove_melody(tune, 8, 10)
+check(not [n for n in tune.recipe.melody if 8 * m <= n[0] < 10 * m], "мелодия убрана в тактах 8–10")
+plain = compose(PRESETS[2], seed=1)
+cache = {}
+check(float(np.abs(mix_render(plain, cache) - render(plain)).max()) < 1e-5, "микшер по умолчанию = обычный рендер")
+base = mix_render(plain, cache)
+boosted = mix_render(plain, cache, None, [Section(4, 6, Sound(drums=-24, lead=6))])
+s0, s1 = int(4 * m / bps * SR), int(6 * m / bps * SR)
+check(float(np.abs(boosted[s0 + SR // 5: s1] - base[s0 + SR // 5: s1]).max()) > 0.1, "правка звука в тактах 4–6 слышна внутри них")
+check(float(np.abs(mix_render(plain, cache) - base).max()) == 0.0, "без правок — тот же микс")
+other = mix_render(plain, cache, None, [Section(4, 6, Sound(lead_instrument="Гитара"))])
+check(float(np.abs(other[s0: s1] - base[s0: s1]).max()) > 0.1, "мелодия на другом инструменте в тактах 4–6")
+check(float(np.abs(mix_render(plain, cache, Sound(lead=6, drums=6, treble=12, low=12, reverb=1.0))).max()) <= 1.0, "все бегунки на максимуме — без перегрузки")
+
 print("== экспорт в игре ==")
 game = resample(first, 22050)
 check(game.shape[0] == len(first) // 2 and game.shape[1] == 2, f"22,05 кГц стерео: {game.shape}")

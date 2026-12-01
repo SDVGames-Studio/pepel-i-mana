@@ -6,6 +6,7 @@
 балалайка, гусли, гармонь, свирель, скрипка, гудок, било, бас, бубен, барабан, ложки.
 """
 import queue
+import random
 import subprocess
 import sys
 import threading
@@ -19,9 +20,12 @@ import sounddevice as sd
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from compose import TONICS, compose, render  # noqa: E402
+from compose import TONICS, compose, refresh_lead, remove_melody, rewrite_melody  # noqa: E402
+from mixer import Section, Sound, mix_render  # noqa: E402
+from mixpanel import MixPanel  # noqa: E402
 from presets import PRESETS  # noqa: E402
 from synth import INSTRUMENTS, PERCUSSION, real_instrument, real_names, resample  # noqa: E402
+from timeline import Timeline  # noqa: E402
 
 ROOT = HERE.parents[1]
 MUSIC_DIR = ROOT / "assets" / "audio" / "music"
@@ -55,11 +59,17 @@ class Studio(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Кузница мелодий — Пепел и Мана")
-        self.geometry("980x600")
-        self.minsize(860, 520)
+        self.geometry("980x800")
+        self.minsize(900, 700)
         self.configure(bg=BG)
         self.audio: np.ndarray | None = None
         self.tune = None
+        self.tune_preset: str | None = None  # scene id of the tune in memory
+        self.undo: list = []                  # melodies before each edit (newest last)
+        self.track_cache: dict = {}           # rendered tracks, reused after an edit
+        self.sound = Sound()                  # mixer settings of the whole track
+        self.sections: list = []              # Section: sound adjustments for selected bars
+        self.busy = False                     # a render is running
         self.results: queue.Queue = queue.Queue()
         self._style()
         self._build()
@@ -155,7 +165,28 @@ class Studio(tk.Tk):
         ttk.Button(game, text="Все 13 сцен в игру…", command=self._install_all).pack(side="left", padx=6)
         ttk.Label(game, text=f"→ assets/audio/music  ({MUSIC_DIR.parent.name})", style="Muted.TLabel").pack(side="left", padx=8)
 
-        self.info = tk.Text(right, height=5, wrap="word", bg=PANEL, fg=FG, borderwidth=0, font=("Consolas", 10), padx=10, pady=8)
+        # bar ruler: select the bars you dislike and re-write only them
+        self.timeline = Timeline(right, on_change=self._on_selection)
+        self.timeline.pack(fill="x", pady=(4, 4))
+        edit = ttk.Frame(right)
+        edit.pack(fill="x", pady=(0, 6))
+        self.rewrite_btn = ttk.Button(edit, text="Пересочинить", command=self._rewrite_selection, state="disabled")
+        self.rewrite_btn.pack(side="left")
+        self.mute_btn = ttk.Button(edit, text="Убрать мелодию", command=self._remove_selection, state="disabled")
+        self.mute_btn.pack(side="left", padx=6)
+        self.selection_btn = ttk.Button(edit, text="▶ Выделенное", command=self._play_selection, state="disabled")
+        self.selection_btn.pack(side="left")
+        self.undo_btn = ttk.Button(edit, text="↶ Вернуть", command=self._undo, state="disabled")
+        self.undo_btn.pack(side="left", padx=(12, 6))
+        self.sel_lbl = tk.StringVar(value="Проведите мышью по шкале, чтобы выделить такты")
+        ttk.Label(edit, textvariable=self.sel_lbl, style="Muted.TLabel").pack(side="left", padx=6)
+        ttk.Button(edit, text="Убрать звуковые правки", command=self._clear_sections).pack(side="right")
+
+        self.mixpanel = MixPanel(right, on_change=self._apply_sound)
+        self.mixpanel.pack(fill="x", pady=(0, 6))
+        self.mixpanel.set_instruments(MELODIC)
+
+        self.info = tk.Text(right, height=4, wrap="word", bg=PANEL, fg=FG, borderwidth=0, font=("Consolas", 10), padx=10, pady=8)
         self.info.pack(fill="both", expand=True)
         self.info.configure(state="disabled")
         bar = ttk.Frame(right)
@@ -186,9 +217,15 @@ class Studio(tk.Tk):
                 None if self.lead.get() == "Авто" else self.lead.get(), self.seconds.get() or None, self.drums.get())
 
     def _busy(self, on: bool, text=""):
+        self.busy = on
         self.prog.start(12) if on else self.prog.stop()
         for btn in (self.compose_btn, self.install_btn):
             btn["state"] = "disabled" if on else ("normal" if self.audio is not None else "disabled")
+        if on:
+            for btn in (self.rewrite_btn, self.mute_btn, self.selection_btn, self.undo_btn):
+                btn["state"] = "disabled"
+        else:
+            self._on_selection()
         if text:
             self.status.set(text)
 
@@ -207,7 +244,23 @@ class Studio(tk.Tk):
                     self._show(info)
                     self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с")
                     self.play_btn["state"] = self.save_wav_btn["state"] = self.install_btn["state"] = "normal"
+                    self.undo.clear()
+                    self.tune_preset = self._preset().id
+                    self.sound, self.sections = Sound(), []
+                    self.mixpanel.section_mode.set(False)
+                    self.mixpanel.show(Sound(reverb=self.tune.reverb))
+                    self._refresh_sections()
+                    self.timeline.show(self.tune)
                     self._play()
+                elif kind == "edited":
+                    self.audio = payload
+                    self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с (правка только в выделенных тактах)")
+                    self._play_selection()
+                elif kind == "mixed":
+                    self.audio = payload
+                    self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с (новый микс)")
+                elif kind == "cache":
+                    self.track_cache = payload
                 elif kind == "status":
                     self.status.set(payload)
                 elif kind == "done":
@@ -230,7 +283,9 @@ class Studio(tk.Tk):
         def work():
             try:
                 tune = compose(preset, seed=args[0], bpm=args[1], tonic=args[2], lead=args[3], seconds=args[4], drums=args[5])
-                audio = render(tune)
+                cache = {}
+                audio = self._render(tune, cache)
+                self.results.put(("cache", cache))
                 instruments = " · ".join(dict.fromkeys(
                     i + (" (запись)" if real_instrument(i) else "" if i in PERCUSSION else " (синтез)")
                     for i, *_ in tune.tracks))
@@ -249,6 +304,126 @@ class Studio(tk.Tk):
             return
         data = np.concatenate([self.audio, self.audio]) if self.loop_twice.get() else self.audio
         sd.play(data, 44100)
+
+    # -- editing selected bars -------------------------------------------------
+    def _on_selection(self):
+        """Selection changed (or the tune changed): refresh the label and the buttons."""
+        sel = self.timeline.selection_seconds() if self.tune is not None else None
+        has = sel is not None and self.tune is not None
+        if sel:
+            b0, b1 = self.timeline.sel
+            self.sel_lbl.set(f"Такты {b0 + 1}–{b1}  ·  {sel[0]:.1f}–{sel[1]:.1f} с")
+        else:
+            self.sel_lbl.set("Проведите мышью по шкале, чтобы выделить такты")
+        for btn in (self.rewrite_btn, self.mute_btn, self.selection_btn):
+            btn["state"] = "normal" if has and not self.busy else "disabled"
+        self.undo_btn["state"] = "normal" if self.undo and not self.busy else "disabled"
+        if has and self.mixpanel.section_mode.get():
+            self.mixpanel.show(self._section_sound(b0, b1))
+
+    # -- mixer: whole track or selected bars --------------------------------
+    def _render(self, tune, cache):
+        """Render with the current mixer settings and section adjustments."""
+        return mix_render(tune, cache, self.sound, self.sections)
+
+    def _section_sound(self, bar0: int, bar1: int) -> Sound:
+        """Sound stored for exactly these bars (neutral when none)."""
+        sec = next((x for x in self.sections if (x.bar0, x.bar1) == (bar0, bar1)), None)
+        return sec.sound if sec else Sound(reverb=0)
+
+    def _refresh_sections(self):
+        self.timeline.sections = self.sections
+        self.timeline._draw()
+        text = "Звуковые правки: " + ", ".join(f"такты {x.bar0 + 1}–{x.bar1}" for x in self.sections) if self.sections else ""
+        self.mixpanel.set_sections_text(text)
+
+    def _apply_sound(self):
+        """A slider moved (after a pause) or the mode switched: re-mix."""
+        if self.tune is None or self.busy:
+            return
+        self._stop()
+        if self.mixpanel.section_mode.get():
+            if not self.timeline.sel:
+                self.status.set("Сначала выделите такты на шкале")
+                return
+            b0, b1 = self.timeline.sel
+            sound = self.mixpanel.sound()
+            # a new adjustment replaces the ones it overlaps with
+            self.sections = [x for x in self.sections if x.bar1 <= b0 or x.bar0 >= b1]
+            if not sound.is_neutral():
+                self.sections.append(Section(b0, b1, sound))
+            self._refresh_sections()
+        else:
+            self.sound = self.mixpanel.sound()
+        tune, cache = self.tune, self.track_cache
+        selection = self.mixpanel.section_mode.get()
+
+        def work():
+            try:
+                self.results.put(("edited" if selection else "mixed", self._render(tune, cache)))
+            except Exception as exc:  # noqa: BLE001
+                self.results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+        self._busy(True, "Перемешиваю…")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _clear_sections(self):
+        if not self.sections:
+            return
+        self.sections = []
+        self._refresh_sections()
+        if self.mixpanel.section_mode.get():  # neutral sliders, or the next apply would re-create one
+            self.mixpanel.show(Sound(reverb=0))
+        self._apply_sound()
+
+    def _play_selection(self):
+        """Play the selected bars with a little context before and after."""
+        sel = self.timeline.selection_seconds()
+        if self.audio is None or sel is None:
+            return
+        a = max(0, int((sel[0] - 1.5) * 44100))
+        b = min(len(self.audio), int((sel[1] + 1.5) * 44100))
+        sd.play(self.audio[a:b], 44100)
+
+    def _edit(self, apply, status_text, remember: bool = True):
+        """Apply a melody edit to the tune, re-render only what changed, play the selection.
+
+        remember: push the current melody onto the undo stack (not for the undo itself).
+        """
+        self._stop()
+        if remember:
+            self.undo.append(list(self.tune.recipe.melody))
+        tune, cache = self.tune, self.track_cache
+
+        def work():
+            try:
+                apply(tune)
+                self.results.put(("edited", self._render(tune, cache)))
+            except Exception as exc:  # noqa: BLE001
+                self.results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+        self._busy(True, status_text)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _rewrite_selection(self):
+        b0, b1 = self.timeline.sel
+        self._edit(lambda tune: rewrite_melody(tune, b0, b1, random.randint(0, 999999)),
+                   f"Пересочиняю такты {b0 + 1}–{b1}…")
+
+    def _remove_selection(self):
+        b0, b1 = self.timeline.sel
+        self._edit(lambda tune: remove_melody(tune, b0, b1), f"Убираю мелодию в тактах {b0 + 1}–{b1}…")
+
+    def _undo(self):
+        if not self.undo:
+            return
+        melody = self.undo.pop()
+
+        def restore(tune):
+            tune.recipe.melody = melody
+            refresh_lead(tune)
+
+        self._edit(restore, "Возвращаю как было…", remember=False)
 
     def _stop(self):
         try:
@@ -274,6 +449,23 @@ class Studio(tk.Tk):
 
     def _install_one(self):
         preset = self._preset()
+        edited = self.audio is not None and self.tune_preset == preset.id  # keep manual edits
+        if edited:
+            if not messagebox.askyesno("Запись в игру", f"Записать текущий трек (с правками) в {preset.file}.wav?\n"
+                                                            f"Старый файл останется в истории git."):
+                return
+            audio = resample(self.audio, GAME_SR)
+            self._busy(True, "Записываю в игру…")
+
+            def work():
+                try:
+                    write_wav(MUSIC_DIR / f"{preset.file}.wav", audio, GAME_SR)
+                    self.results.put(("done", f"Записан {preset.title}. Откройте проект в Godot — он переимпортирует треки."))
+                except Exception as exc:  # noqa: BLE001
+                    self.results.put(("error", f"{type(exc).__name__}: {exc}"))
+
+            threading.Thread(target=work, daemon=True).start()
+            return
         args = self._args(preset)
         if not messagebox.askyesno("Запись в игру", f"Заменить {preset.file}.wav в игре новым треком?\n"
                                                      f"Старый файл останется в истории git."):
@@ -300,7 +492,7 @@ class Studio(tk.Tk):
                 for preset, args in jobs:
                     self.results.put(("status", f"Сочиняю: {preset.title}"))
                     tune = compose(preset, seed=args[0], bpm=args[1], tonic=args[2], lead=args[3], seconds=args[4], drums=args[5])
-                    write_wav(MUSIC_DIR / f"{preset.file}.wav", resample(render(tune), GAME_SR), GAME_SR)
+                    write_wav(MUSIC_DIR / f"{preset.file}.wav", resample(mix_render(tune), GAME_SR), GAME_SR)
                 self.results.put(("done", done_text + ". Откройте проект в Godot — он переимпортирует треки."))
             except Exception as exc:  # noqa: BLE001
                 self.results.put(("error", f"{type(exc).__name__}: {exc}"))

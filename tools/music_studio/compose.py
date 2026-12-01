@@ -46,14 +46,33 @@ TAIL = 1.5  # seconds of reverb tail rendered after the last bar (folded back by
 
 
 @dataclass
+class Recipe:
+    """Everything needed to re-write part of the melody later without touching the rest."""
+    preset: str
+    seed: int
+    beats_per_sec: float
+    meter: int
+    bars: int
+    tonic_midi: int
+    mode: str
+    chords: list
+    lead: str
+    lively: float
+    form: list            # A/B per 4-bar phrase
+    motif: dict | None    # the theme (rhythm + contour) of the A sections
+    melody: list          # raw notes: (start_beat, length_beats, midi, velocity)
+
+
+@dataclass
 class Tune:
-    tracks: list = field(default_factory=list)  # (instrument, notes, pan, gain)
+    tracks: list = field(default_factory=list)  # (instrument, notes, pan, gain); tracks[0] is the melody
     bpm: int = 120
     seconds: float = 0.0
     reverb: float = 0.15
     mode: str = "natural_minor"
     lead: str = "Балалайка"
     key: str = ""
+    recipe: Recipe | None = None
 
 
 def _snap_scale(mode: str, degrees: list[int]) -> list[int]:
@@ -91,6 +110,11 @@ def _rhythm(meter: int, rng: random.Random, lively: float) -> list[float]:
     return rng.choices(RHYTHMS[meter], weights)[0]
 
 
+def _melody_shift(tonic: int, mode: str, lead_lo: int, lead_hi: int) -> int:
+    """Scale degrees that put the tonic in the middle of the lead instrument range."""
+    return round(((lead_lo + lead_hi) / 2 - _degree_midi(tonic, mode, 0)) / 12) * len(SCALES[mode])
+
+
 def _melody_phrase(tonic, mode, chords, bar0, bars, beats_per_bar, lead_lo, lead_hi, rng, motif=None, lively=0.7, lift=0):
     """Melody for `bars` bars.
 
@@ -99,8 +123,7 @@ def _melody_phrase(tonic, mode, chords, bar0, bars, beats_per_bar, lead_lo, lead
     With a motif, its rhythm is reused and its contour followed with small deviations
     (lifted by `lift` scale degrees for a "B" section).
     """
-    scale_len = len(SCALES[mode])
-    shift = round(((lead_lo + lead_hi) / 2 - _degree_midi(tonic, mode, 0)) / 12) * scale_len
+    shift = _melody_shift(tonic, mode, lead_lo, lead_hi)
     degree = (motif["start"] if motif else rng.choice([0, 4, 4, 7])) + shift + lift
     start_degree = degree - shift
     notes, rhythms, contour = [], [], []
@@ -306,7 +329,9 @@ def compose(preset: Preset, seed: int = 0, bpm: int | None = None, tonic: str | 
         melody += notes
     melody = [n for n in melody if n[0] < (bars - 2) * meter]  # the cadence is left to the accompaniment
 
-    tracks = [(lead, _articulate(lead, melody, beats_per_sec, lively, rng), 0.35 if rng.random() < 0.5 else 0.65, 1.0)]
+    recipe = Recipe(preset.id, seed, beats_per_sec, meter, bars, tonic_midi, mode, chords, lead, lively, form, motif, melody)
+    tracks = [(lead, _articulate(lead, melody, beats_per_sec, lively, random.Random(seed * 31 + 7)),
+               0.35 if rng.random() < 0.5 else 0.65, 1.0)]
     chord_inst = rng.choice(preset.chords)
     if chord_inst == "Гусли" and lively < 0.5:
         tracks.append((chord_inst, _arpeggio_track(chord_inst, tonic_midi, mode, chords, bars, meter, beats_per_sec), 0.62, 0.9))
@@ -324,18 +349,86 @@ def compose(preset: Preset, seed: int = 0, bpm: int | None = None, tonic: str | 
     if drums:
         tracks += [(inst, notes, 0.5, 1.0) for inst, notes in _drum_tracks(preset.drums, bars, meter, beats_per_sec)]
     return Tune(tracks=tracks, bpm=bpm, seconds=bars * bar_dur + TAIL, reverb=preset.reverb, mode=mode, lead=lead,
-                key=f"{tonic} {'мажор' if family == 'major' else 'минор'}")
+                key=f"{tonic} {'мажор' if family == 'major' else 'минор'}", recipe=recipe)
 
 
-def render(tune: Tune):
-    """Render a Tune to a normalised stereo float32 array (44.1 kHz) with the loop seam folded."""
+# ---------------------------------------------------------------------------
+# Editing part of a track
+# ---------------------------------------------------------------------------
+def refresh_lead(tune: Tune) -> None:
+    """Re-derive the lead track from the recipe's melody (after an edit to the melody)."""
+    r = tune.recipe
+    lead, _, pan, gain = tune.tracks[0]
+    tune.tracks[0] = (lead, _articulate(lead, r.melody, r.beats_per_sec, r.lively, random.Random(r.seed * 31 + 7)), pan, gain)
+
+
+def _nearest_degree(tonic: int, mode: str, midi: int) -> int:
+    return min(range(-14, 22), key=lambda d: abs(_degree_midi(tonic, mode, d) - midi))
+
+
+def rewrite_melody(tune: Tune, bar0: int, bar1: int, subseed: int) -> None:
+    """New melody for bars [bar0, bar1); everything else stays note for note.
+
+    Inside "A" sections the theme's rhythm is kept and only the pitches vary, so the
+    section still sounds like the same theme. A cadence is only placed where a
+    four-bar phrase really ends, so a cut-out in the middle of a phrase stays open.
+    """
+    r = tune.recipe
+    rng = random.Random(subseed * 104729 + bar0 * 131 + bar1)
+    lo, hi = INSTRUMENTS[r.lead][1:3]
+    hi -= 2
+    shift = _melody_shift(r.tonic_midi, r.mode, lo, hi)
+    before = [n for n in r.melody if n[0] < bar0 * r.meter]
+    degree = _nearest_degree(r.tonic_midi, r.mode, before[-1][2]) if before else shift + 4
+    fresh = []
+    for bar in range(bar0, min(bar1, r.bars - 2)):  # the last two bars stay with the accompaniment
+        rhythm = r.motif["rhythm"][bar % 4] if r.form[bar // 4] == "A" and r.motif else _rhythm(r.meter, rng, r.lively)
+        chord_tones = _chord_degrees(r.mode, r.chords[bar % len(r.chords)])
+        beat = 0.0
+        for i, length in enumerate(rhythm):
+            strong, last = i == 0, i == len(rhythm) - 1
+            if last and bar % 4 == 3:
+                degree = shift + (0 if rng.random() < 0.7 else 4)
+                length = max(length, r.meter - beat)
+            elif strong and rng.random() < 0.75:
+                near = [t + 7 * k for t in chord_tones for k in (-2, -1, 0, 1, 2)]
+                degree = min(near, key=lambda d: abs(d - degree))
+            else:
+                degree += rng.choices([-2, -1, -1, 0, 1, 1, 2, 3, -3, 4, -4], [1, 4, 4, 1, 4, 4, 2, 1, 1, 0.4, 0.4])[0]
+            while not (lo <= _degree_midi(r.tonic_midi, r.mode, degree) <= hi):
+                degree += 1 if _degree_midi(r.tonic_midi, r.mode, degree) < lo else -1
+            fresh.append((bar * r.meter + beat, length, _degree_midi(r.tonic_midi, r.mode, degree), 0.9 if strong else 0.75))
+            beat += length
+    r.melody = before + fresh + [n for n in r.melody if n[0] >= bar1 * r.meter]
+    refresh_lead(tune)
+
+
+def remove_melody(tune: Tune, bar0: int, bar1: int) -> None:
+    """Silence the melody in bars [bar0, bar1): a break for the accompaniment."""
+    r = tune.recipe
+    r.melody = [n for n in r.melody if not bar0 * r.meter <= n[0] < bar1 * r.meter]
+    refresh_lead(tune)
+
+
+def render(tune: Tune, cache: dict | None = None):
+    """Render a Tune to a normalised stereo float32 array (44.1 kHz) with the loop seam folded.
+
+    cache: optional dict; unchanged tracks are reused from it after an edit, so only the
+    edited track is rendered again.
+    """
     import numpy as np
 
     n = int(tune.seconds * SR)
     left = np.zeros(n, dtype="float32")
     right = np.zeros(n, dtype="float32")
-    for instrument, notes, pan, gain in tune.tracks:
-        mono = track(instrument, notes, tune.seconds, gain)
+    for index, (instrument, notes, pan, gain) in enumerate(tune.tracks):
+        key = (index, instrument, len(notes), hash(tuple((round(x.start, 4), round(x.dur, 4), x.midi, round(x.vel, 3)) for x in notes)))
+        if cache is not None and key in cache:
+            mono = cache[key]
+        else:
+            mono = track(instrument, notes, tune.seconds, gain)
+            if cache is not None:
+                cache[key] = mono
         if mono.ndim == 2:  # real-recording instrument: already stereo
             n = min(len(mono), len(left))
             left[:n] += mono[:n, 0]
