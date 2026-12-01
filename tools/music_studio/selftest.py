@@ -108,6 +108,27 @@ other = mix_render(plain, cache, None, [Section(4, 6, Sound(lead_instrument="Г�
 check(float(np.abs(other[s0: s1] - base[s0: s1]).max()) > 0.1, "мелодия на другом инструменте в тактах 4–6")
 check(float(np.abs(mix_render(plain, cache, Sound(lead=6, drums=6, treble=12, low=12, reverb=1.0))).max()) <= 1.0, "все бегунки на максимуме — без перегрузки")
 
+print("== треки игры (готовые записи) ==")
+import legacy  # noqa: E402
+from mixer import Section, Sound, mix_render  # noqa: E402
+from presets import find  # noqa: E402
+files = legacy.found(HERE.parents[1] / "assets" / "audio" / "music")
+check(bool(files), f"найдено готовых треков: {len(files)}")
+if files:
+    track = legacy.load(files[0])
+    check(track.recipe.bars > 0 and track.seconds > 5 and track.audio.shape[1] == 2,
+          f"{track.path.name}: {track.seconds:.0f} с, {track.bpm} bpm, {track.recipe.bars} тактов")
+    quiet = legacy.process(track, track.audio, Sound(lead=-12), [Section(0, 2, Sound(lead=-12))])
+    check(float(np.abs(quiet).max()) < float(np.abs(track.audio).max()), "звук готового трека меняется бегунками")
+    muted = legacy.mute(track, track.audio, 2, 4)
+    a, b = (int(t * track.sr) for t in track.bar_times(2, 4))
+    check(float(np.abs(muted[a + track.sr // 10: b - track.sr // 10]).max()) == 0.0, "отрезок вырезается")
+    frag = legacy.studio_fragment(track, 2, find(track.path.stem) or PRESETS[0], 3)
+    check(abs(len(frag) - round(2 * track.meter * 60 / track.bpm * track.sr)) <= 2, "фрагмент студии той же длины, в темпе и тональности трека")
+    spliced = legacy.splice(track, track.audio, 2, 4, frag)
+    check(bool((spliced[: a - track.sr // 5] == track.audio[: a - track.sr // 5]).all()) and float(np.abs(spliced).max()) <= 1.0,
+          "замена отрезка не трогает остальное и не даёт перегрузки")
+
 print("== экспорт в игре ==")
 game = resample(first, 22050)
 check(game.shape[0] == len(first) // 2 and game.shape[1] == 2, f"22,05 кГц стерео: {game.shape}")

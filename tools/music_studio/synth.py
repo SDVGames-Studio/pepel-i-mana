@@ -352,23 +352,23 @@ def _allpass(src: np.ndarray, d: int, g: float) -> np.ndarray:
     return out.reshape(-1)[: len(src)]
 
 
-def wet_reverb(x: np.ndarray, size: float = 1.0) -> np.ndarray:
+def wet_reverb(x: np.ndarray, size: float = 1.0, sr: int = SR) -> np.ndarray:
     """Schroeder reverb (4 combs + 2 allpasses) of a stereo (n, 2) signal: the wet part only."""
     out = np.zeros_like(x)
     for ch in range(x.shape[1]):
         y = np.zeros_like(x[:, ch])
         for delay_ms, g in [(29.7, 0.78), (37.1, 0.76), (41.1, 0.74), (43.7, 0.72)]:
-            y += _comb(x[:, ch], int(SR * delay_ms * size / 1000), g)
+            y += _comb(x[:, ch], int(sr * delay_ms * size / 1000), g)
         y /= 4
         for delay_ms, g in [(5.0, 0.7), (1.7, 0.7)]:  # allpass diffusers
-            y = _allpass(y, int(SR * delay_ms / 1000), g)
+            y = _allpass(y, int(sr * delay_ms / 1000), g)
         out[:, ch] = y
     return out
 
 
-def reverb(x: np.ndarray, amount: float = 0.2, size: float = 1.0) -> np.ndarray:
+def reverb(x: np.ndarray, amount: float = 0.2, size: float = 1.0, sr: int = SR) -> np.ndarray:
     """Dry signal plus its reverb (block-vectorised; see wet_reverb)."""
-    return x if amount <= 0 else x + wet_reverb(x, size) * amount * 1.6
+    return x if amount <= 0 else x + wet_reverb(x, size, sr) * amount * 1.6
 
 
 def master(stereo: np.ndarray) -> np.ndarray:

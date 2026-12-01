@@ -26,6 +26,7 @@ from mixpanel import MixPanel  # noqa: E402
 from presets import PRESETS  # noqa: E402
 from synth import INSTRUMENTS, PERCUSSION, real_instrument, real_names, resample  # noqa: E402
 from timeline import Timeline  # noqa: E402
+from legacy_mode import LegacyModeMixin  # noqa: E402
 
 ROOT = HERE.parents[1]
 MUSIC_DIR = ROOT / "assets" / "audio" / "music"
@@ -43,11 +44,11 @@ def write_wav(path: Path, stereo: np.ndarray, sr: int) -> None:
         wf.writeframes(pcm.tobytes())
 
 
-def write_ogg(path: Path, stereo: np.ndarray) -> None:
+def write_ogg(path: Path, stereo: np.ndarray, sr: int = 44100) -> None:
     import imageio_ffmpeg
     import soundfile as sf
     tmp = path.with_suffix(".tmp.wav")
-    sf.write(str(tmp), stereo, 44100, subtype="PCM_16")
+    sf.write(str(tmp), stereo, sr, subtype="PCM_16")
     try:
         subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-y", "-i", str(tmp),
                         "-c:a", "libvorbis", "-q:a", "5", str(path)], check=True, capture_output=True)
@@ -55,7 +56,7 @@ def write_ogg(path: Path, stereo: np.ndarray) -> None:
         tmp.unlink(missing_ok=True)
 
 
-class Studio(tk.Tk):
+class Studio(LegacyModeMixin, tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Кузница мелодий — Пепел и Мана")
@@ -70,6 +71,13 @@ class Studio(tk.Tk):
         self.sound = Sound()                  # mixer settings of the whole track
         self.sections: list = []              # Section: sound adjustments for selected bars
         self.busy = False                     # a render is running
+        self.mode = "scene"                   # scene: compose from scratch; legacy: edit a finished track
+        self.legacy = None                    # legacy.LegacyTrack currently open
+        self.base = None                      # its audio after the cuts/splices (sound settings not applied)
+        self.sr = 44100                       # sample rate of self.audio
+        self.copied = None                    # (t0, t1) seconds remembered for «Вставить сюда»
+        self.tracks: list = []                # finished tracks found in assets/audio/music
+        self.MUSIC_DIR = MUSIC_DIR            # for the legacy-mode mixin
         self.results: queue.Queue = queue.Queue()
         self._style()
         self._build()
@@ -101,14 +109,20 @@ class Studio(tk.Tk):
         left = ttk.Frame(self, padding=(14, 14, 8, 14))
         left.pack(side="left", fill="y")
         ttk.Label(left, text="Кузница мелодий", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(left, text="Сцены игры", style="H.TLabel").pack(anchor="w", pady=(14, 4))
+        self.source = tk.StringVar(value="Сцены студии")
+        source_box = ttk.Combobox(left, textvariable=self.source, state="readonly", width=24,
+                                  values=["Сцены студии", "Треки игры (готовые)"])
+        source_box.pack(anchor="w", pady=(10, 0))
+        source_box.bind("<<ComboboxSelected>>", self._switch_source)
+        self.list_title = tk.StringVar(value="Сцены игры")
+        ttk.Label(left, textvariable=self.list_title, style="H.TLabel").pack(anchor="w", pady=(10, 4))
         self.scenes = tk.Listbox(left, width=26, height=15, bg=PANEL, fg=FG, selectbackground=ACCENT,
                                  selectforeground="#17171c", activestyle="none", borderwidth=0,
                                  highlightthickness=0, font=("Segoe UI", 11), exportselection=False)
         self.scenes.pack(fill="both", expand=True)
         for preset in PRESETS:
             self.scenes.insert("end", preset.title)
-        self.scenes.bind("<<ListboxSelect>>", self._describe)
+        self.scenes.bind("<<ListboxSelect>>", self._load_selected)
         self.scenes.selection_set(0)
         self.about = tk.Text(left, height=6, width=26, wrap="word", bg=BG, fg=MUTED, borderwidth=0,
                              font=("Segoe UI", 9))
@@ -117,7 +131,7 @@ class Studio(tk.Tk):
 
         right = ttk.Frame(self, padding=(8, 14, 14, 14))
         right.pack(side="left", fill="both", expand=True)
-        form = ttk.Frame(right)
+        form = self.form = ttk.Frame(right)
         form.pack(fill="x")
         ttk.Label(form, text="Зерно:").grid(row=0, column=0, sticky="w")
         self.seed = tk.IntVar(value=1)
@@ -132,7 +146,7 @@ class Studio(tk.Tk):
         ttk.Combobox(form, textvariable=self.tonic, state="readonly", width=9,
                      values=["Авто", *TONICS]).grid(row=0, column=7, sticky="w", padx=6)
 
-        form2 = ttk.Frame(right)
+        form2 = self.form2 = ttk.Frame(right)
         form2.pack(fill="x", pady=(10, 0))
         ttk.Label(form2, text="Ведущий инструмент:").grid(row=0, column=0, sticky="w")
         self.lead = tk.StringVar(value="Авто")
@@ -147,10 +161,11 @@ class Studio(tk.Tk):
         self.loop_twice = tk.BooleanVar(value=True)
         ttk.Checkbutton(form2, text="Слушать луп дважды", variable=self.loop_twice).grid(row=0, column=6, sticky="w", padx=(12, 0))
 
-        actions = ttk.Frame(right)
+        actions = self.actions = ttk.Frame(right)
         actions.pack(fill="x", pady=(16, 6))
         self.compose_btn = ttk.Button(actions, text="Сочинить и сыграть", style="Accent.TButton", command=self._compose)
         self.compose_btn.pack(side="left")
+        self.play_btn_master = actions
         self.play_btn = ttk.Button(actions, text="▶ Играть", command=self._play, state="disabled")
         self.play_btn.pack(side="left", padx=6)
         ttk.Button(actions, text="■ Стоп", command=self._stop).pack(side="left")
@@ -162,25 +177,29 @@ class Studio(tk.Tk):
         game.pack(fill="x", pady=(4, 6))
         self.install_btn = ttk.Button(game, text="Записать эту сцену в игру", command=self._install_one, state="disabled")
         self.install_btn.pack(side="left")
-        ttk.Button(game, text="Все 13 сцен в игру…", command=self._install_all).pack(side="left", padx=6)
+        self.install_all_btn = ttk.Button(game, text="Все 13 сцен в игру…", command=self._install_all)
+        self.install_all_btn.pack(side="left", padx=6)
         ttk.Label(game, text=f"→ assets/audio/music  ({MUSIC_DIR.parent.name})", style="Muted.TLabel").pack(side="left", padx=8)
 
         # bar ruler: select the bars you dislike and re-write only them
         self.timeline = Timeline(right, on_change=self._on_selection)
         self.timeline.pack(fill="x", pady=(4, 4))
-        edit = ttk.Frame(right)
+        edit = self.edit_scene = ttk.Frame(right)
         edit.pack(fill="x", pady=(0, 6))
         self.rewrite_btn = ttk.Button(edit, text="Пересочинить", command=self._rewrite_selection, state="disabled")
         self.rewrite_btn.pack(side="left")
         self.mute_btn = ttk.Button(edit, text="Убрать мелодию", command=self._remove_selection, state="disabled")
         self.mute_btn.pack(side="left", padx=6)
-        self.selection_btn = ttk.Button(edit, text="▶ Выделенное", command=self._play_selection, state="disabled")
+        self._build_legacy_edit(right)  # edit_legacy: shown only for the «Треки игры» source
+        common = ttk.Frame(right)  # for both sources: selection playback, undo, sound-section list
+        common.pack(fill="x", pady=(0, 6))
+        self.selection_btn = ttk.Button(common, text="▶ Выделенное", command=self._play_selection, state="disabled")
         self.selection_btn.pack(side="left")
-        self.undo_btn = ttk.Button(edit, text="↶ Вернуть", command=self._undo, state="disabled")
+        self.undo_btn = ttk.Button(common, text="↶ Вернуть", command=self._undo, state="disabled")
         self.undo_btn.pack(side="left", padx=(12, 6))
         self.sel_lbl = tk.StringVar(value="Проведите мышью по шкале, чтобы выделить такты")
-        ttk.Label(edit, textvariable=self.sel_lbl, style="Muted.TLabel").pack(side="left", padx=6)
-        ttk.Button(edit, text="Убрать звуковые правки", command=self._clear_sections).pack(side="right")
+        ttk.Label(common, textvariable=self.sel_lbl, style="Muted.TLabel").pack(side="left", padx=6)
+        ttk.Button(common, text="Убрать звуковые правки", command=self._clear_sections).pack(side="right")
 
         self.mixpanel = MixPanel(right, on_change=self._apply_sound)
         self.mixpanel.pack(fill="x", pady=(0, 6))
@@ -205,11 +224,27 @@ class Studio(tk.Tk):
         return PRESETS[max(self.scenes.curselection())]
 
     def _describe(self, _event=None):
+        """Show the description of the selected scene (scene mode only)."""
         p = self._preset()
         self.about.configure(state="normal")
         self.about.delete("1.0", "end")
         self.about.insert("1.0", f"{p.about}\nТемп {p.bpm[0]}–{p.bpm[1]}, ~{p.seconds:.0f} с\nФайл: {p.file}.wav")
         self.about.configure(state="disabled")
+
+    def _reset_source_state(self):
+        """Forget the track in memory (both sources)."""
+        self._stop()
+        self.tune, self.legacy, self.audio, self.base = None, None, None, None
+        self.tune_preset, self.copied = None, None
+        self.undo.clear()
+        self.sections, self.sound = [], Sound()
+        self.track_cache = {}
+        self.timeline.tune, self.timeline.sel = None, None
+        self.timeline.delete("all")
+        for btn in (self.compose_btn, self.play_btn, self.save_wav_btn, self.install_btn):
+            btn["state"] = "disabled"
+        self._show("")
+        self._on_selection()
 
     def _args(self, preset):
         """(seed, bpm, tonic, lead, seconds, drums) from the controls."""
@@ -245,6 +280,7 @@ class Studio(tk.Tk):
                     self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с")
                     self.play_btn["state"] = self.save_wav_btn["state"] = self.install_btn["state"] = "normal"
                     self.undo.clear()
+                    self.sr = 44100
                     self.tune_preset = self._preset().id
                     self.sound, self.sections = Sound(), []
                     self.mixpanel.section_mode.set(False)
@@ -252,6 +288,10 @@ class Studio(tk.Tk):
                     self._refresh_sections()
                     self.timeline.show(self.tune)
                     self._play()
+                elif kind == "legacy":
+                    self._legacy_loaded(payload)
+                elif kind == "legacy_base":
+                    self._legacy_base_ready(payload)
                 elif kind == "edited":
                     self.audio = payload
                     self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с (правка только в выделенных тактах)")
@@ -303,11 +343,13 @@ class Studio(tk.Tk):
         if self.audio is None:
             return
         data = np.concatenate([self.audio, self.audio]) if self.loop_twice.get() else self.audio
-        sd.play(data, 44100)
+        sd.play(data, self.sr)
 
     # -- editing selected bars -------------------------------------------------
     def _on_selection(self):
         """Selection changed (or the tune changed): refresh the label and the buttons."""
+        if self.mode == "legacy":
+            return self._legacy_on_selection()
         sel = self.timeline.selection_seconds() if self.tune is not None else None
         has = sel is not None and self.tune is not None
         if sel:
@@ -339,9 +381,11 @@ class Studio(tk.Tk):
 
     def _apply_sound(self):
         """A slider moved (after a pause) or the mode switched: re-mix."""
-        if self.tune is None or self.busy:
+        if self.busy or (self.tune is None and self.legacy is None):
             return
         self._stop()
+        if self.mode == "legacy":
+            return self._legacy_apply_sound()
         if self.mixpanel.section_mode.get():
             if not self.timeline.sel:
                 self.status.set("Сначала выделите такты на шкале")
@@ -381,9 +425,9 @@ class Studio(tk.Tk):
         sel = self.timeline.selection_seconds()
         if self.audio is None or sel is None:
             return
-        a = max(0, int((sel[0] - 1.5) * 44100))
-        b = min(len(self.audio), int((sel[1] + 1.5) * 44100))
-        sd.play(self.audio[a:b], 44100)
+        a = max(0, int((sel[0] - 1.5) * self.sr))
+        b = min(len(self.audio), int((sel[1] + 1.5) * self.sr))
+        sd.play(self.audio[a:b], self.sr)
 
     def _edit(self, apply, status_text, remember: bool = True):
         """Apply a melody edit to the tune, re-render only what changed, play the selection.
@@ -415,6 +459,8 @@ class Studio(tk.Tk):
         self._edit(lambda tune: remove_melody(tune, b0, b1), f"Убираю мелодию в тактах {b0 + 1}–{b1}…")
 
     def _undo(self):
+        if self.mode == "legacy":
+            return self._legacy_undo()
         if not self.undo:
             return
         melody = self.undo.pop()
@@ -434,20 +480,24 @@ class Studio(tk.Tk):
     def _save(self, kind: str):
         if self.audio is None:
             return
-        preset = self._preset()
-        default = f"{preset.file}_{self.seed.get()}.{kind}"
+        if self.mode == "legacy":
+            default = f"{self.legacy.path.stem}_edit.{kind}"
+        else:
+            default = f"{self._preset().file}_{self.seed.get()}.{kind}"
         path = filedialog.asksaveasfilename(
             defaultextension=f".{kind}", initialfile=default, title="Сохранить трек",
             filetypes=[("OGG audio", "*.ogg")] if kind == "ogg" else [("WAV audio", "*.wav")])
         if not path:
             return
         if kind == "ogg":
-            write_ogg(Path(path), self.audio)
+            write_ogg(Path(path), self.audio, self.sr)
         else:
-            write_wav(Path(path), self.audio, 44100)
+            write_wav(Path(path), self.audio, self.sr)
         self.status.set(f"Сохранено: {path}")
 
     def _install_one(self):
+        if self.mode == "legacy":
+            return self._legacy_install()
         preset = self._preset()
         edited = self.audio is not None and self.tune_preset == preset.id  # keep manual edits
         if edited:

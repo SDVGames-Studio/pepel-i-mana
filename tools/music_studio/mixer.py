@@ -78,7 +78,7 @@ def to_stereo(mono: np.ndarray, instrument: str, pan: float, n: int) -> np.ndarr
     return out
 
 
-def shelf(x: np.ndarray, low_db: float, treble_db: float) -> np.ndarray:
+def shelf(x: np.ndarray, low_db: float, treble_db: float, sr: int = SR) -> np.ndarray:
     """Bass shelf at 150 Hz and treble shelf at 4 kHz (RBJ, zero dB = untouched)."""
     if abs(low_db) < 0.01 and abs(treble_db) < 0.01:
         return x
@@ -87,7 +87,7 @@ def shelf(x: np.ndarray, low_db: float, treble_db: float) -> np.ndarray:
         if abs(gain_db) < 0.01:
             continue
         a = 10 ** (gain_db / 40)
-        w0 = 2 * math.pi * f0 / SR
+        w0 = 2 * math.pi * f0 / sr
         cosw = math.cos(w0)
         sa = math.sin(w0) / 2 * math.sqrt(a + 1 / a)  # S = 1
         if gain_db > 0:  # high/low shelf boost
@@ -108,11 +108,11 @@ def shelf(x: np.ndarray, low_db: float, treble_db: float) -> np.ndarray:
     return y.astype("float32")
 
 
-def gate(n: int, t0: float, t1: float, ramp: float = 0.12) -> np.ndarray:
+def gate(n: int, t0: float, t1: float, ramp: float = 0.12, sr: int = SR) -> np.ndarray:
     """1 inside [t0, t1], 0 outside, with short linear ramps at the edges."""
     g = np.zeros(n, dtype="float32")
-    r = int(ramp * SR)
-    a, b = int(t0 * SR), int(t1 * SR)
+    r = int(ramp * sr)
+    a, b = int(t0 * sr), int(t1 * sr)
     g[max(0, a): min(n, b)] = 1.0
     if a > 0 and r:
         g[max(0, a - r): a] = np.linspace(0, 1, min(r, a), dtype="float32")
@@ -126,8 +126,11 @@ def bar_times(tune, bar0: int, bar1: int) -> tuple[float, float]:
     return bar0 * r.meter / r.beats_per_sec, bar1 * r.meter / r.beats_per_sec
 
 
-def mix_render(tune, cache: dict | None = None, sound: Sound | None = None, sections=()):
-    """Render the tune with the mixer settings and section adjustments applied."""
+def mix_render(tune, cache: dict | None = None, sound: Sound | None = None, sections=(), loop: bool = True):
+    """Render the tune with the mixer settings and section adjustments applied.
+
+    loop: fold the reverb tail into the start (the game loops tracks); False for fragments.
+    """
     sound = sound or Sound()
     n = int(tune.seconds * SR)
     buses = {g: np.zeros((n, 2), dtype="float32") for g, _ in GROUPS}
@@ -169,4 +172,4 @@ def mix_render(tune, cache: dict | None = None, sound: Sound | None = None, sect
         if sec.sound.reverb:
             t0, t1 = bar_times(tune, sec.bar0, sec.bar1)
             out += wet_reverb(dry * gate(n, t0, t1)[:, None]) * sec.sound.reverb * 1.6
-    return master(make_loop(out, 1.5, SR))
+    return master(make_loop(out, 1.5, SR) if loop else out)

@@ -8,7 +8,7 @@ import random
 from dataclasses import dataclass, field
 
 from presets import Preset
-from synth import INSTRUMENTS, PERCUSSION, SR, Note, make_loop, master, reverb, track
+from synth import INSTRUMENTS, Note
 
 SCALES = {
     "major": [0, 2, 4, 5, 7, 9, 11],
@@ -295,10 +295,11 @@ def _drum_tracks(specs, bars, beats_per_bar, beats_per_sec) -> list[tuple]:
 
 
 def compose(preset: Preset, seed: int = 0, bpm: int | None = None, tonic: str | None = None,
-            lead: str | None = None, seconds: float | None = None, drums: bool = True) -> Tune:
+            lead: str | None = None, seconds: float | None = None, drums: bool = True,
+            mode: str | None = None) -> Tune:
     """Compose one track of a scene. Deterministic for a given preset + seed.
 
-    bpm, tonic, lead and seconds fall back to the preset (bpm/tonic/lead chosen by seed).
+    bpm, tonic, lead, seconds and mode fall back to the preset (bpm/tonic/lead chosen by seed).
     """
     rng = random.Random(seed * 7919 + sum(map(ord, preset.id)) + sum(map(ord, tonic or "")))
     bpm = bpm or rng.randint(*preset.bpm)
@@ -306,7 +307,7 @@ def compose(preset: Preset, seed: int = 0, bpm: int | None = None, tonic: str | 
     meter = preset.meter
     bar_dur = meter / beats_per_sec
     bars = max(8, 4 * round((seconds or preset.seconds) / bar_dur / 4))  # whole 4-bar phrases
-    mode = rng.choice(preset.modes)
+    mode = mode or rng.choice(preset.modes)
     lead = lead or rng.choice(preset.leads)
     tonic = tonic or rng.choice(["До", "Ре", "Ми", "Соль", "Ля"])
     family = FAMILIES[mode]
@@ -410,34 +411,12 @@ def remove_melody(tune: Tune, bar0: int, bar1: int) -> None:
     refresh_lead(tune)
 
 
-def render(tune: Tune, cache: dict | None = None):
+def render(tune: Tune, cache: dict | None = None, loop: bool = True):
     """Render a Tune to a normalised stereo float32 array (44.1 kHz) with the loop seam folded.
 
     cache: optional dict; unchanged tracks are reused from it after an edit, so only the
-    edited track is rendered again.
+    edited track is rendered again. loop=False keeps the tail (for fragments).
     """
-    import numpy as np
+    from mixer import mix_render
 
-    n = int(tune.seconds * SR)
-    left = np.zeros(n, dtype="float32")
-    right = np.zeros(n, dtype="float32")
-    for index, (instrument, notes, pan, gain) in enumerate(tune.tracks):
-        key = (index, instrument, len(notes), hash(tuple((round(x.start, 4), round(x.dur, 4), x.midi, round(x.vel, 3)) for x in notes)))
-        if cache is not None and key in cache:
-            mono = cache[key]
-        else:
-            mono = track(instrument, notes, tune.seconds, gain)
-            if cache is not None:
-                cache[key] = mono
-        if mono.ndim == 2:  # real-recording instrument: already stereo
-            n = min(len(mono), len(left))
-            left[:n] += mono[:n, 0]
-            right[:n] += mono[:n, 1]
-        elif instrument in PERCUSSION or instrument in ("Бас", "Гудок"):
-            left += mono * (1 - pan)
-            right += mono * pan
-        else:
-            left += mono * min(1.0, (1 - pan) * 1.3)
-            right += mono * min(1.0, pan * 1.3)
-    # fold the tail first, normalise last: otherwise tail + start can exceed 0 dBFS
-    return master(make_loop(reverb(np.stack([left, right], axis=1), tune.reverb), TAIL, SR))
+    return mix_render(tune, cache, None, (), loop)

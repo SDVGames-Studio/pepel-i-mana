@@ -39,6 +39,8 @@ class MixPanel(ttk.Frame):
         self.instrument_box.pack(side="left", padx=(12, 0))
         self.instrument_box.bind("<<ComboboxSelected>>", lambda _e: self.on_change())
         ttk.Button(head, text="Сброс", width=7, command=self.reset).pack(side="right")
+        self.reset_btn = head.winfo_children()[-1]
+        self.titles = {attr: title for attr, title, *_ in SLIDERS}
 
         grid = ttk.Frame(self)
         grid.pack(fill="x", pady=(4, 0))
@@ -88,11 +90,22 @@ class MixPanel(ttk.Frame):
     def set_sections_text(self, text: str) -> None:
         self.note.set(text)
 
+    def set_legacy(self, on: bool) -> None:
+        """For a finished track there are no instrument groups: one «Громкость» slider instead
+        of the four group sliders, and no instrument substitution."""
+        self.values["lead"].config(text=("Громкость" if on else "Мелодия") + ": +0 дБ")
+        self.titles["lead"] = "Громкость" if on else "Мелодия"
+        for attr in ("chords", "bass", "drums"):
+            self.scales[attr].set(0)
+            self.scales[attr]["state"] = "disabled" if on else "normal"
+        self.instrument_box.pack_forget() if on else self.instrument_box.pack(side="left", padx=(12, 0), before=self.reset_btn)
+        self._refresh("lead")
+
     # -- internals -------------------------------------------------------------
     def _refresh(self, attr: str) -> None:
-        title = next(t for a, t, *_ in SLIDERS if a == attr)
         value = float(self.scales[attr].get())
-        self.values[attr].config(text=f"{title}: {value:+.0f}%" if attr == "reverb" else f"{title}: {value:+.0f} дБ")
+        self.values[attr].config(text=f"{self.titles[attr]}: {value:+.0f}%" if attr == "reverb"
+                                 else f"{self.titles[attr]}: {value:+.0f} дБ")
 
     def _moved(self, attr: str, value: float) -> None:
         self._refresh(attr)
