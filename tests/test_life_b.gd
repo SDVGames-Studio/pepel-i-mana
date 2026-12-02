@@ -483,12 +483,16 @@ func _test_m14_k() -> void:
 	# v1.63.1 (хвост PLAN): ресурсы города сдаются из ПУЛА (их в рюкзаке
 	# не бывает), руны/лут — из рюкзака героя
 	var inv: Array = [{"id": String(bring["item"]), "count": int(bring["need"])}]
-	if (sim.res as Dictionary).has(String(bring["item"])):
+	# v3.2.4: запоминаем ДО сдачи. Ветвлять по «inv == []» нельзя: quest_deliver
+	# чистит рюкзак на месте, и для руны тест заходил в ветку пула с чтением
+	# sim.res["rune_light"] — SCRIPT ERROR и обрыв функции (редко: заказ случаен)
+	var from_pool: bool = (sim.res as Dictionary).has(String(bring["item"]))
+	if from_pool:
 		sim.res[String(bring["item"])] = float(bring["need"]) + 3.0
 		inv = []
 	var reward0: int = int(bring["reward"])
 	_check(sim.quest_deliver(int(bring["id"]), inv) == "", "заказ сдан")
-	if inv == []:
+	if from_pool:
 		_check(absf(float(sim.res[String(bring["item"])]) - 3.0) < 0.001,
 				"ресурс списан из пула города")
 	else:
