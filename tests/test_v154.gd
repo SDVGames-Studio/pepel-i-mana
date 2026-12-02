@@ -11,8 +11,11 @@ func _test_v154_letters_tabs() -> void:
 	_check(src.find("OPEN_SECONDS") >= 0, "письмо живёт развёрнутым N секунд")
 	_check(src.find("_arm_collapse") >= 0 and src.find("_expand_letter") >= 0,
 			"сворачивание в закладку и разворот по клику есть")
-	_check(src.find("custom_minimum_size = Vector2(26, 46)") >= 0,
-			"закладка — узкая полоска у края")
+	# v3.2.4: закладка — читаемая строка с именем группы у правого края
+	# (прежняя «узкая полоска» была плоской кнопкой и не рисовалась)
+	_check(src.find("size_flags_horizontal = Control.SIZE_SHRINK_END") >= 0
+			and src.find("tab.flat = false") >= 0 and src.find("tab.text = ") >= 0,
+			"закладка — строка с именем группы, прижата к правому краю")
 
 
 func _test_v154_start_and_menu() -> void:

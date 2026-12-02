@@ -50,3 +50,26 @@ func _test_watchdog() -> void:
 	_check(not bool(city.is_game_minimized()),
 			"v3.2.3: проверка «окно свёрнуто» у стража работает (headless — не свёрнуто)")
 	city.free()
+	# v3.2.4: поток стража останавливается, когда город уходит из дерева
+	# (прежде жил дальше и трогал удалённый объект — на выходе из игры код 139).
+	# В раннере узлы «вне дерева» (is_inside_tree() ложен даже у root), поэтому
+	# _exit_tree вызываю так, как его вызывает движок при уходе узла из дерева.
+	# (в рабочей копии на Windows строки могут быть CRLF — привожу к LF)
+	var src: String = (load("res://scripts/city_base.gd") as Script).source_code.replace("\r\n", "\n")
+	var a := src.find("func _exit_tree() -> void:")
+	var b := src.find("\n\n", a + 1)   # тело функции — до первой пустой строки
+	_check(a >= 0 and b > a and src.substr(a, b - a).find("_stop_watchdog()") >= 0,
+			"v3.2.4: _exit_tree города останавливает стража")
+	var live: Variant = (load("res://scenes/city.tscn") as PackedScene).instantiate()
+	live._wd_start()
+	var th: Thread = live._wd_thread
+	live._wd_start()   # повторный старт не должен плодить второй поток
+	var same: bool = live._wd_thread == th
+	OS.delay_msec(60)   # пусть поток успеет заснуть в своей порции (250 мс) — будим именно спящего
+	var was_alive: bool = th.is_alive()
+	var t0 := Time.get_ticks_msec()
+	live._exit_tree()
+	var took := Time.get_ticks_msec() - t0
+	_check(same and was_alive and not th.is_alive() and live._wd_thread == null and took < 1000,
+			"v3.2.4: поток стража один и останавливается, когда город уходит из дерева (%d мс)" % took)
+	live.free()

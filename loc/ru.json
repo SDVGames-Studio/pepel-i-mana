@@ -1346,6 +1346,7 @@
 	"letter.world": "Вести мира",
 	"letter.region": "Вести региона",
 	"letter.loot": "Добыча",
+	"letter.build": "Стройка",
 	"world.region_raid": "Люди %s разграбили наш караван (−%d монет)",
 	"world.region_migrants": "Из %s пришли переселенцы: %s присоединился к городу",
 	"world.region_sabotage": "Саботажники из %s подожгли склад: %s повреждён",

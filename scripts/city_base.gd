@@ -260,6 +260,18 @@ func _exit_tree() -> void:
 	# ушли в данж/меню: мутантам некого преследовать
 	if sim != null:
 		sim.hero_alive = false
+	_stop_watchdog()
+
+
+## v3.2.4: остановить поток-страж и дождаться его конца. Прежде поток не
+## останавливался вовсе и после освобождения города трогал уже удалённый
+## объект — на выходе из игры обрывался с ошибкой (в прогонах: код 139).
+func _stop_watchdog() -> void:
+	if _wd_thread == null or not _wd_thread.is_started():
+		return
+	_wd_on = false
+	_wd_thread.wait_to_finish()   # поток спит порциями по 250 мс — дольше этого и не ждём
+	_wd_thread = null
 
 
 ## Цвета зачарований для подсветки зданий и кнопок панели магии.
@@ -391,6 +403,8 @@ var _wd_on := false
 
 
 func _wd_start() -> void:
+	if _wd_thread != null and _wd_thread.is_started():
+		return   # v3.2.4: страж уже идёт — второй поток не плодится
 	_hb_us = Time.get_ticks_usec()
 	_wd_on = true
 	_wd_thread = Thread.new()
@@ -398,8 +412,13 @@ func _wd_start() -> void:
 
 
 func _wd_loop() -> void:
-	while _wd_on and is_inside_tree():
-		OS.delay_msec(1000)
+	# Живёт, пока взведён _wd_on: _exit_tree города сбрасывает флаг и дожидается
+	# конца потока — других условий выхода не нужно.
+	while _wd_on:
+		# опрос 4 раза в секунду; на остановке главный поток ждёт не дольше одной такой порции
+		OS.delay_msec(250)
+		if not _wd_on:
+			break
 		var stall: int = Time.get_ticks_usec() - _hb_us
 		if stall > 5000000 and sim != null and not get_tree().paused \
 				and not is_game_minimized():   # v3.2.3: прежде тут был вызов несуществующего метода is_minimized у Game
@@ -424,8 +443,7 @@ func _dump_freeze(stall_us: int) -> void:
 		return
 	f.store_string("ЗАВИСАНИЕ: пульс стоял %d мс | день %d | время %.0f |"
 			+ " жителей %d | построек %d | рейдеров %d | рейд=%s |"
-			+ " духов %d | следов %d | волк-стая=%s | скорость x%d
-" % [
+			+ " духов %d | следов %d | волк-стая=%s | скорость x%d\n" % [
 			int(stall_us / 1000.0), int(sim.day), float(sim.time),
 			sim.residents.size(), sim.buildings.size(), sim.raiders.size(),
 			str(sim.raid_active), str(not sim.hive.is_empty()),

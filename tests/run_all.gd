@@ -322,6 +322,9 @@ const BLOCKS := [
 		"_test_game_calls",
 		"_test_watchdog",
 	]],
+	["res://tests/test_letters.gd", [
+		"_test_letters",
+	]],
 ]
 
 

@@ -2,11 +2,17 @@ extends CanvasLayer
 ## Донесения (v1.53 → v1.54): крупные события города — «письма» в правом
 ## верхнем углу (штурмы, бури, улей, лес, некромант, торговцы, беженцы…).
 ## v1.54 (правка «не занимать много места»): письмо показывается
-## развёрнутым 6 секунд, затем само сворачивается в узкую ЗАКЛАДКУ
-## (цветная полоска группы) у правого края — клик разворачивает снова.
-## ✕ закрывает совсем. Лимит 5 донесений, старейшие вытесняются.
+## развёрнутым 6 секунд, затем само сворачивается в ЗАКЛАДКУ у правого края —
+## клик разворачивает снова. ✕ закрывает совсем. Старейшие вытесняются.
+## v3.2.4 (заказчик 02.12: «почему сбоку не висят важные заметки, а куда-то
+## пропадают»): закладка — читаемая строка с именем группы («Угроза», «Добыча»);
+## с v1.54 это была плоская кнопка без текста, у которой фон не рисуется —
+## письмо через 6 с «исчезало». Лимит 5 → 8. ГЛАВНОЕ: вытеснение шестого письма
+## крутилось вечно (queue_free убирает узел лишь в конце кадра) — игра
+## зависала намертво. Стройка — тоже письмо (тип build прежде не был письмом).
 
-const MAX_LETTERS := 5
+const MAX_LETTERS := 8
+const MAX_OPEN := 3          # v3.2.4: сколько писем может стоять раскрытыми одновременно
 const OPEN_SECONDS := 6.0   # сколько письмо живёт развёрнутым до закладки
 
 ## Тип события -> группа (заголовок письма и цвет полоски). Тестовый контракт.
@@ -32,6 +38,7 @@ const LETTER_KINDS := {
 	"region_lost_capital": "region",
 	"caravan_in": "region", "caravan_out": "region", "ally_raid": "region",
 	"loot_deposit": "loot",   # v3.2.3: сдача добычи в пул города (тост в городе молчит с v2.6.4)
+	"build": "build",         # v3.2.4: стройка начата/готова (upsert из city_events молчал с v2.6.2)
 }
 
 const GROUP_COLORS := {
@@ -45,6 +52,7 @@ const GROUP_COLORS := {
 	"world": Color("#8a94a0"),
 	"region": Color("#b09a5a"),
 	"loot": Color("#a8865a"),
+	"build": Color("#7a9a5a"),
 }
 
 var _box: VBoxContainer = null
@@ -105,7 +113,7 @@ func _make_letter(group: String, col: Color, text: String, target_px = null, uid
 	vbox.add_theme_constant_override("separation", 2)
 	row.add_child(vbox)
 	var head := Label.new()
-	head.text = "✉ " + Loc.t("letter." + group)
+	head.text = Loc.t("letter." + group)   # v3.2.4: без «✉» — глифа в шрифте нет, рисовался квадрат
 	head.add_theme_font_size_override("font_size", 15)
 	head.add_theme_color_override("font_color", col.darkened(0.35))
 	vbox.add_child(head)
@@ -116,8 +124,8 @@ func _make_letter(group: String, col: Color, text: String, target_px = null, uid
 	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	body.custom_minimum_size = Vector2(260, 0)
 	vbox.add_child(body)
+	panel.set_meta(&"body", body)   # v3.2.4: текст письма доступен всегда — его меняет upsert()
 	if target_px != null and target_px != Vector2.INF:
-		panel.set_meta(&"body", body)
 		panel.set_meta(&"target", target_px)
 		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		panel.tooltip_text = Loc.t("letter.click_pan")
@@ -125,30 +133,43 @@ func _make_letter(group: String, col: Color, text: String, target_px = null, uid
 			if ev is InputEventMouseButton and ev.pressed 					and ev.button_index == MOUSE_BUTTON_LEFT and pan_cb.is_valid():
 				pan_cb.call(panel.get_meta(&"target")))
 	var close := Button.new()
-	close.text = "✕"
+	close.text = "X"   # v3.2.4: был «✕» — глифа в шрифте нет, кнопка закрытия была невидимой
 	close.flat = true
 	close.focus_mode = Control.FOCUS_NONE
 	close.custom_minimum_size = Vector2(24, 24)
+	close.add_theme_color_override("font_color", Color("#3a3226"))   # тёмным по «бумаге»
+	close.add_theme_color_override("font_hover_color", Color("#7a1e12"))
 	close.pressed.connect(func() -> void:
 		var t: Control = panel.get_meta(&"tab")
 		t.queue_free()
 		panel.queue_free())
 	row.add_child(close)
-	# закладка: узкая полоска у края; клик — развернуть письмо снова
+	# Закладка (v3.2.4): строка с именем группы — «Угроза», «Добыча» — цветом
+	# группы, прижата к правому краю; клик разворачивает письмо снова, в
+	# подсказке — весь текст. С v1.54 это была ПЛОСКАЯ кнопка без текста
+	# (flat: фон в спокойном состоянии не рисуется) — письмо сворачивалось
+	# в невидимую точку, и игрок не мог ни увидеть его, ни закрыть.
 	var tab := Button.new()
-	tab.flat = true
-	tab.custom_minimum_size = Vector2(26, 46)
-	tab.tooltip_text = Loc.t("letter." + group)
+	tab.flat = false
+	tab.text = Loc.t("letter." + group)
+	tab.tooltip_text = text
+	tab.focus_mode = Control.FOCUS_NONE
+	tab.custom_minimum_size = Vector2(0.0, 24.0)
+	tab.size_flags_horizontal = Control.SIZE_SHRINK_END
+	tab.add_theme_font_size_override("font_size", 13)
+	tab.add_theme_color_override("font_color", Color("#1c160e"))
 	var tst := StyleBoxFlat.new()
-	tst.bg_color = col
+	tst.bg_color = col.lightened(0.18)
 	tst.set_corner_radius_all(3)
+	tst.content_margin_left = 9.0
+	tst.content_margin_right = 9.0
+	tst.content_margin_top = 2.0
+	tst.content_margin_bottom = 2.0
 	tab.add_theme_stylebox_override("normal", tst)
-	# v1.74: StyleBoxFlat не имеет darkened() — это метод Color; закладке —
-	# свои StyleBox с затемнённым bg_color (раньше письмо падало с ошибкой)
 	var tst_hover := (tst as StyleBoxFlat).duplicate()
-	tst_hover.bg_color = (tst.bg_color as Color).darkened(0.15)
+	tst_hover.bg_color = (tst.bg_color as Color).lightened(0.2)
 	var tst_pressed := (tst as StyleBoxFlat).duplicate()
-	tst_pressed.bg_color = (tst.bg_color as Color).darkened(0.25)
+	tst_pressed.bg_color = (tst.bg_color as Color).darkened(0.2)
 	tab.add_theme_stylebox_override("hover", tst_hover)
 	tab.add_theme_stylebox_override("pressed", tst_pressed)
 	tab.add_theme_stylebox_override("focus", tst)
@@ -170,17 +191,23 @@ func _expand_letter(panel: PanelContainer) -> void:
 
 ## Запустить таймер: письмо само свернётся в закладку через OPEN_SECONDS.
 func _arm_collapse(panel: PanelContainer) -> void:
-	var tab: Control = panel.get_meta(&"tab")
 	var tw := panel.create_tween()
 	tw.tween_interval(OPEN_SECONDS)
-	tw.tween_callback(func() -> void:
-		if is_instance_valid(panel) and panel.visible:
-			panel.visible = false
-			tab.visible = true)
+	tw.tween_callback(_fold.bind(panel))
 
 
-## Новое донесение: развёрнутое письмо, через 6 сек — узкая закладка.
-## v2.6.2: обновляемое письмо (одно и то же письмо меняет текст).
+## Свернуть письмо в закладку-строку (по таймеру; из тестов — напрямую).
+func _fold(panel: PanelContainer) -> void:
+	if not is_instance_valid(panel) or not panel.visible:
+		return
+	var tab: Control = panel.get_meta(&"tab")
+	panel.visible = false
+	tab.visible = true
+
+
+## Обновляемое письмо (v2.6.2): то же письмо меняет текст. v3.2.4: письмо,
+## успевшее свернуться, разворачивается снова (его увидели), а новое письмо
+## запоминает uid — прежде upsert каждый раз создавал новое письмо.
 func upsert(uid: String, ev_type: String, text: String, target_px) -> void:
 	for ch in _box.get_children():
 		if ch is PanelContainer and ch.has_meta(&"uid") and str(ch.get_meta(&"uid")) == uid:
@@ -188,30 +215,39 @@ func upsert(uid: String, ev_type: String, text: String, target_px) -> void:
 			b.text = text
 			if target_px != null:
 				ch.set_meta(&"target", target_px)
+			_expand_letter(ch)
 			return
-	push(ev_type, text, target_px)
+	push(ev_type, text, target_px, uid)
 
 
-func push(ev_type: String, text: String, target_px = null) -> void:
+func push(ev_type: String, text: String, target_px = null, uid := "") -> void:
 	if _box == null or not is_letter(ev_type):
 		return
 	var group := group_of(ev_type)
 	var col: Color = GROUP_COLORS.get(group, Color.GRAY)
-	var made := _make_letter(group, col, text, target_px, "")
+	var made := _make_letter(group, col, text, target_px, uid)
 	var panel: PanelContainer = made["panel"]
 	var tab: Control = made["tab"]
 	_box.add_child(panel)
 	_box.add_child(tab)
-	# лимит: пары «письмо+закладка» старейших вытесняются новыми
+	# лимит: старейшие письма вытесняются новыми. v3.2.4: узел сначала УДАЛЯЕТСЯ
+	# из контейнера и лишь потом освобождается. queue_free() убирает узел только
+	# в конце кадра, поэтому прежний цикл «пока детей больше лимита — queue_free»
+	# с шестым письмом крутился вечно: главный поток зависал намертво (заказчик
+	# 30.11: «зависла при нападении мутантов» — рейд приносит пачку писем).
 	while _box.get_child_count() > MAX_LETTERS * 2:
-		var old1: Node = _box.get_child(0)
-		var old2: Node = _box.get_child(1)
-		if old1 is PanelContainer and old2 is Button:
-			old1.queue_free()
-			old2.queue_free()
-		else:
-			old1.queue_free()
+		var old: Node = _box.get_child(0)
+		_box.remove_child(old)
+		old.queue_free()
 	_arm_collapse(panel)
+	# v3.2.4: одновременно раскрыто не больше MAX_OPEN писем — пачка событий
+	# (возврат в город, рейд) не закрывает пол-экрана; остальные сразу закладками
+	var open: Array = []
+	for ch in _box.get_children():
+		if ch is PanelContainer and ch.visible:
+			open.append(ch)
+	while open.size() > MAX_OPEN:
+		_fold(open.pop_at(0))
 	# лёгкое проявление письма
 	var tw := panel.create_tween()
 	panel.modulate.a = 0.0
