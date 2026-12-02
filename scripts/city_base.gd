@@ -441,15 +441,25 @@ func _dump_freeze(stall_us: int) -> void:
 	if f == null:
 		print("[СТРАЖ] не смог открыть freeze_dump.log")
 		return
-	f.store_string("ЗАВИСАНИЕ: пульс стоял %d мс | день %d | время %.0f |"
-			+ " жителей %d | построек %d | рейдеров %d | рейд=%s |"
-			+ " духов %d | следов %d | волк-стая=%s | скорость x%d\n" % [
+	f.store_string(freeze_report(stall_us, sim))
+	f.flush()
+	print("[СТРАЖ] зависание — контекст записан в freeze_dump.log: день %d, жителей %d" % [int(sim.day), sim.residents.size()])
+
+
+## Строка дампа зависания. v3.2.4: приведены в порядок шаблон и значения. Прежде
+## (а) «%» связывал только последний кусок суммы строк, (б) в списке значений стоял
+## «улей», для которого в шаблоне не было места (строка попадала в %d под «духов»),
+## (в) метка «волк-стая» не имела значения вовсе (метка убрана). Форматирование
+## падало, и в файл уходил шаблон с «%d» вместо чисел — дамп с v2.6.7 был
+## нечитаемым. Проверка — tests/test_calls.gd (числа, а не «%»).
+static func freeze_report(stall_us: int, sim: Variant) -> String:
+	return ("ЗАВИСАНИЕ: пульс стоял %d мс | день %d | время %.0f |"
+			+ " жителей %d | построек %d | рейдеров %d | рейд=%s | улей=%s |"
+			+ " духов %d | следов %d | скорость x%d\n") % [
 			int(stall_us / 1000.0), int(sim.day), float(sim.time),
 			sim.residents.size(), sim.buildings.size(), sim.raiders.size(),
 			str(sim.raid_active), str(not sim.hive.is_empty()),
-			sim.city_tracks.size(), sim.spirits.size(), int(sim.speed)])
-	f.flush()
-	print("[СТРАЖ] зависание — контекст записан в freeze_dump.log: день %d, жителей %d" % [int(sim.day), sim.residents.size()])
+			sim.spirits.size(), sim.city_tracks.size(), int(sim.speed)]
 
 
 func _process(delta: float) -> void:

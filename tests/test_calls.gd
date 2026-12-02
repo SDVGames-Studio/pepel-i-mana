@@ -61,6 +61,13 @@ func _test_watchdog() -> void:
 	_check(a >= 0 and b > a and src.substr(a, b - a).find("_stop_watchdog()") >= 0,
 			"v3.2.4: _exit_tree города останавливает стража")
 	var live: Variant = (load("res://scenes/city.tscn") as PackedScene).instantiate()
+	# v3.2.4: строка дампа — с числами. Прежде «%» схватывал лишь последний кусок суммы
+	# строк, а в списке значений стоял «улей» без своего места (строка в %d) —
+	# форматирование падало, и в файл уходил шаблон «…%d…»
+	var report: String = live.freeze_report(6500000, _make_sim())
+	_check(report.begins_with("ЗАВИСАНИЕ: пульс стоял 6500 мс | день ") and report.find("%") < 0
+				and report.find("| улей=false |") >= 0,
+			"v3.2.4: дамп зависания содержит числа, а не шаблон «%%d» (%s)" % report.strip_edges())
 	live._wd_start()
 	var th: Thread = live._wd_thread
 	live._wd_start()   # повторный старт не должен плодить второй поток

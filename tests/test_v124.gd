@@ -20,8 +20,11 @@ func _test_v124_pools() -> void:
 		var total := 0.0
 		for k in ["str", "agi", "end", "int", "wis"]:
 			total += float(st.get(k, 0.0))
-		_check(total >= 19.0 and total <= 31.0,
-				"пул в 20–30 очков (%s: %.0f)" % [String(r["name"]), total])
+		# пул раскидывается по пяти статам с округлением каждой: сумма может уйти от
+		# пула на 2 в любую сторону. v3.2.4: допуск был 19–31 — редкий ложный провал
+		# (пул случайный: _event_rng.randomize() в setup симуляции)
+		_check(total >= 18.0 and total <= 32.0,
+				"пул в 20–30 очков, ±2 на округление (%s: %.0f)" % [String(r["name"]), total])
 		for k in ["str", "agi", "end", "int", "wis"]:
 			_check(float(st.get(k, 0.0)) <= 12.5,
 					"%s: статка %s не выше капы старта (%.0f)" % [String(r["name"]), k, float(st.get(k, 0.0))])
