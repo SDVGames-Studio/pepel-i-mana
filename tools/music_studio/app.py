@@ -16,14 +16,15 @@ from tkinter import filedialog, messagebox, ttk
 import tkinter as tk
 
 import numpy as np
-import sounddevice as sd
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from compose import TONICS, compose, refresh_lead, remove_melody, rewrite_melody  # noqa: E402
-from mixer import Section, Sound, mix_render  # noqa: E402
+from mixer import Section, Sound, bar_times, mix_render  # noqa: E402
 from mixpanel import MixPanel  # noqa: E402
+from player import Player  # noqa: E402
 from presets import PRESETS  # noqa: E402
+import remarks  # noqa: E402
 from synth import INSTRUMENTS, PERCUSSION, real_instrument, real_names, resample  # noqa: E402
 from timeline import Timeline  # noqa: E402
 from legacy_mode import LegacyModeMixin  # noqa: E402
@@ -33,6 +34,9 @@ MUSIC_DIR = ROOT / "assets" / "audio" / "music"
 GAME_SR = 22050  # sample rate of the tracks already in the game
 MELODIC = [n for n in INSTRUMENTS if n not in PERCUSSION and n not in ("Бас", "Гудок", "Било")]
 BG, PANEL, FG, ACCENT, MUTED = "#17171c", "#202027", "#e8dfc8", "#c9973f", "#9a9488"
+CONTEXT = 1.5   # seconds played before and after the selected bars
+# widgets where Space types a space or presses the button instead of toggling playback
+NO_SPACE = ("Entry", "Text", "Listbox", "TEntry", "TCombobox", "TSpinbox", "TButton", "TCheckbutton")
 
 
 def write_wav(path: Path, stereo: np.ndarray, sr: int) -> None:
@@ -60,8 +64,8 @@ class Studio(LegacyModeMixin, tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Кузница мелодий — Пепел и Мана")
-        self.geometry("980x800")
-        self.minsize(900, 700)
+        self.geometry("980x930")
+        self.minsize(900, 820)
         self.configure(bg=BG)
         self.audio: np.ndarray | None = None
         self.tune = None
@@ -79,9 +83,17 @@ class Studio(LegacyModeMixin, tk.Tk):
         self.tracks: list = []                # finished tracks found in assets/audio/music
         self.MUSIC_DIR = MUSIC_DIR            # for the legacy-mode mixin
         self.results: queue.Queue = queue.Queue()
+        self.player = Player()                # streaming playback: seek, pause, repeat a passage
+        self.paused_at: float | None = None   # where Space paused; Space again continues from here
+        self.resume_at: float | None = None   # playing position to bring back after a re-mix
         self._style()
         self._build()
+        self.bind("<space>", self._space)
         self.after(100, self._poll)
+
+    def destroy(self):
+        self.player.close()
+        super().destroy()
 
     def _style(self):
         st = ttk.Style(self)
@@ -181,8 +193,9 @@ class Studio(LegacyModeMixin, tk.Tk):
         self.install_all_btn.pack(side="left", padx=6)
         ttk.Label(game, text=f"→ assets/audio/music  ({MUSIC_DIR.parent.name})", style="Muted.TLabel").pack(side="left", padx=8)
 
-        # bar ruler: select the bars you dislike and re-write only them
-        self.timeline = Timeline(right, on_change=self._on_selection)
+        # bar ruler: select the bars you dislike and re-write only them; click = seek
+        self.timeline = Timeline(right, on_change=self._on_selection, on_seek=self._seek_bar,
+                                 on_play_from=self._play_from_bar)
         self.timeline.pack(fill="x", pady=(4, 4))
         edit = self.edit_scene = ttk.Frame(right)
         edit.pack(fill="x", pady=(0, 6))
@@ -195,15 +208,36 @@ class Studio(LegacyModeMixin, tk.Tk):
         common.pack(fill="x", pady=(0, 6))
         self.selection_btn = ttk.Button(common, text="▶ Выделенное", command=self._play_selection, state="disabled")
         self.selection_btn.pack(side="left")
+        self.loop_sel = tk.BooleanVar(value=False)
+        ttk.Checkbutton(common, text="Повторять выделенное", variable=self.loop_sel,
+                        command=self._loop_changed).pack(side="left", padx=(4, 0))
         self.undo_btn = ttk.Button(common, text="↶ Вернуть", command=self._undo, state="disabled")
         self.undo_btn.pack(side="left", padx=(12, 6))
         self.sel_lbl = tk.StringVar(value="Проведите мышью по шкале, чтобы выделить такты")
         ttk.Label(common, textvariable=self.sel_lbl, style="Muted.TLabel").pack(side="left", padx=6)
-        ttk.Button(common, text="Убрать звуковые правки", command=self._clear_sections).pack(side="right")
+
+        # «здесь не нравится»: the remark is stored with the selected bars (two rows: everything fits)
+        mark = ttk.Frame(right)
+        mark.pack(fill="x", pady=(0, 2))
+        ttk.Label(mark, text="Что не нравится в выделенных тактах:").pack(side="left")
+        self.remark_text = tk.StringVar()
+        self.remark_entry = ttk.Entry(mark, textvariable=self.remark_text, width=10)
+        self.remark_entry.pack(side="left", fill="x", expand=True, padx=(6, 6))
+        self.remark_entry.bind("<Return>", lambda _e: self._add_remark())
+        self.remark_btn = ttk.Button(mark, text="Запомнить замечание", command=self._add_remark, state="disabled")
+        self.remark_btn.pack(side="left")
+        mark2 = ttk.Frame(right)
+        mark2.pack(fill="x", pady=(0, 6))
+        ttk.Button(mark2, text="Скопировать для чата", command=self._copy_remarks).pack(side="left")
+        self.unmark_btn = ttk.Button(mark2, text="Снять замечание", command=self._remove_remark, state="disabled")
+        self.unmark_btn.pack(side="left", padx=(6, 0))
+        ttk.Label(mark2, text="замечания копятся в tools/music_studio/remarks.json — агент читает их в новом чате",
+                  style="Muted.TLabel").pack(side="left", padx=(12, 0))
 
         self.mixpanel = MixPanel(right, on_change=self._apply_sound)
         self.mixpanel.pack(fill="x", pady=(0, 6))
         self.mixpanel.set_instruments(MELODIC)
+        self.mixpanel.add_header_button("Убрать звуковые правки", self._clear_sections)
 
         self.info = tk.Text(right, height=4, wrap="word", bg=PANEL, fg=FG, borderwidth=0, font=("Consolas", 10), padx=10, pady=8)
         self.info.pack(fill="both", expand=True)
@@ -234,13 +268,14 @@ class Studio(LegacyModeMixin, tk.Tk):
     def _reset_source_state(self):
         """Forget the track in memory (both sources)."""
         self._stop()
+        self.player.load(None, self.sr)
+        self.paused_at = self.resume_at = None
         self.tune, self.legacy, self.audio, self.base = None, None, None, None
         self.tune_preset, self.copied = None, None
         self.undo.clear()
         self.sections, self.sound = [], Sound()
         self.track_cache = {}
-        self.timeline.tune, self.timeline.sel = None, None
-        self.timeline.delete("all")
+        self.timeline.show(None)
         for btn in (self.compose_btn, self.play_btn, self.save_wav_btn, self.install_btn):
             btn["state"] = "disabled"
         self._show("")
@@ -265,6 +300,13 @@ class Studio(LegacyModeMixin, tk.Tk):
             self.status.set(text)
 
     def _show(self, text: str):
+        self._info_base = text
+        self._refresh_info()
+
+    def _refresh_info(self):
+        """The description of what is open, followed by the remarks about it."""
+        track = self._open_track()
+        text = getattr(self, "_info_base", "") + (self._remarks_note(track) if track else "")
         self.info.configure(state="normal")
         self.info.delete("1.0", "end")
         self.info.insert("1.0", text)
@@ -287,6 +329,7 @@ class Studio(LegacyModeMixin, tk.Tk):
                     self.mixpanel.show(Sound(reverb=self.tune.reverb))
                     self._refresh_sections()
                     self.timeline.show(self.tune)
+                    self._show_marks(self._preset().file)
                     self._play()
                 elif kind == "legacy":
                     self._legacy_loaded(payload)
@@ -299,6 +342,9 @@ class Studio(LegacyModeMixin, tk.Tk):
                 elif kind == "mixed":
                     self.audio = payload
                     self._busy(False, f"Готово: {len(self.audio) / 44100:.0f} с (новый микс)")
+                    if self.resume_at is not None:  # it was playing before the sliders moved: carry on
+                        at, self.resume_at = self.resume_at, None
+                        self._start(at)
                 elif kind == "cache":
                     self.track_cache = payload
                 elif kind == "status":
@@ -311,6 +357,11 @@ class Studio(LegacyModeMixin, tk.Tk):
                     messagebox.showerror("Ошибка", payload)
         except queue.Empty:
             pass
+        if self.player.playing:
+            self.timeline.set_playhead(self.player.position())
+        text = "⏸ Пауза" if self.player.playing else "▶ Играть"
+        if str(self.play_btn["text"]) != text and str(self.play_btn["state"]) != "disabled":
+            self.play_btn["text"] = text
         self.after(100, self._poll)
 
     # -- actions ----------------------------------------------------------------
@@ -339,11 +390,144 @@ class Studio(LegacyModeMixin, tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _play(self):
+    # -- playback: play / pause / seek / repeat the selected bars -------------
+    def _start(self, start: float, stop_at: float | None = None, repeat_from: float | None = None, repeats: int = 1):
+        """Play the current audio from `start` (the playhead goes there at once)."""
         if self.audio is None:
             return
-        data = np.concatenate([self.audio, self.audio]) if self.loop_twice.get() else self.audio
-        sd.play(data, self.sr)
+        self.player.load(self.audio, self.sr)
+        if not self.player.play(start, stop_at, repeat_from, repeats):
+            self.status.set("Звук не пошёл: " + self.player.error)
+            return
+        self.paused_at = None
+        self.timeline.set_playhead(max(0.0, start))
+
+    def _play(self):
+        """▶ / ⏸: from the paused position, else from the selected bars (or the playhead)."""
+        if self.player.playing:
+            self.paused_at = self.player.position()
+            self.player.pause()
+            self.timeline.set_playhead(self.paused_at)
+            return
+        if self.audio is None:
+            return
+        if self.paused_at is not None:
+            self._start(self.paused_at)
+            return
+        start = self.timeline.selection_seconds()[0] if self.timeline.sel else (self.timeline.playhead or 0.0)
+        twice = 2 if (self.mode == "scene" and self.loop_twice.get()) else 1  # a finished game track is not a loop
+        self._start(max(0.0, start), repeats=twice)
+
+    def _stop(self):
+        self.player.stop()
+        self.paused_at = self.resume_at = None
+        if self.timeline.tune is not None:
+            self.timeline.set_playhead(self._selection_start())
+
+    def _selection_start(self) -> float:
+        sel = self.timeline.selection_seconds()
+        return sel[0] if sel else 0.0
+
+    def _space(self, event):
+        """Space: play / pause — unless the keyboard focus is in a field or on a button."""
+        if event.widget.winfo_class() in NO_SPACE or str(self.play_btn["state"]) == "disabled":
+            return
+        self.focus_set()
+        self._play()
+        return "break"
+
+    def _seek_bar(self, bar: int):
+        """A click on the ruler: the playhead goes to the bar; if it was playing it goes on from there."""
+        self.paused_at = None
+        at = self.timeline.bar_start(bar)
+        self.timeline.set_playhead(at)
+        if self.player.playing:
+            self._start(at)
+
+    def _play_from_bar(self, bar: int):
+        self.focus_set()
+        self._start(self.timeline.bar_start(bar))
+
+    def _loop_changed(self):
+        if self.loop_sel.get() and self.player.playing and self.timeline.sel:
+            self._play_selection()  # switch to repeating the selection right away
+
+    def _play_selection(self):
+        """Play the selected bars: once with a little context before and after, or — with
+        «Повторять выделенное» — the bars themselves over and over."""
+        sel = self.timeline.selection_seconds()
+        if self.audio is None or sel is None:
+            return
+        length = len(self.audio) / self.sr
+        if self.loop_sel.get():
+            t0, t1 = max(0.0, sel[0]), min(sel[1], length)
+            self._start(t0, stop_at=t1, repeat_from=t0)
+        else:
+            a, b = max(0.0, sel[0] - CONTEXT), min(length, sel[1] + CONTEXT)
+            self._start(a, stop_at=b if b < length else None)
+
+    # -- remarks: «here I don't like it» ---------------------------------------
+    def _open_track(self) -> str:
+        """File name (without .wav) of what is open; "" when nothing."""
+        if self.mode == "legacy":
+            return self.legacy.path.stem if self.legacy is not None else ""
+        return self._preset().file if self.tune is not None else ""
+
+    def _target(self):
+        """(track file name, title, (t0, t1) of the selected bars) of what is open."""
+        sel, track = self.timeline.sel, self._open_track()
+        if sel is None or not track:
+            return "", "", (0.0, 0.0)
+        if self.mode == "legacy":
+            return track, self.legacy.title, self.legacy.bar_times(*sel)
+        return track, self._preset().title, bar_times(self.tune, *sel)
+
+    def _remarks_note(self, track: str) -> str:
+        """Text for the info panel: the remarks about this track."""
+        open_ = remarks.for_track(track, open_only=True)
+        if not open_:
+            return ""
+        return "\n\nЗамечания к этой музыке:\n" + "\n".join("  — " + remarks.describe(r, with_track=False) for r in open_)
+
+    def _show_marks(self, track: str):
+        self.timeline.set_marks(b for r in remarks.for_track(track, open_only=True) for b in range(r["bars"][0] - 1, r["bars"][1]))
+
+    def _add_remark(self):
+        sel = self.timeline.sel
+        if sel is None:
+            self.status.set("Сначала выделите такты на шкале")
+            return
+        track, title, seconds = self._target()
+        if not track:
+            return
+        remark = remarks.add(track, title, (sel[0] + 1, sel[1]), seconds, self.remark_text.get())
+        self.remark_text.set("")
+        self._show_marks(track)
+        self._refresh_info()
+        self._on_selection()
+        self.status.set("Запомнено: " + remarks.describe(remark, with_track=False)
+                        + ".  Вставьте в чат кнопкой «Скопировать для чата»")
+
+    def _remove_remark(self):
+        """Withdraw the remarks about the selected bars of this track."""
+        track = self._open_track()
+        b0, b1 = self.timeline.sel
+        for remark in remarks.for_track(track, open_only=True):
+            if remark["bars"][0] <= b1 and remark["bars"][1] > b0:
+                remarks.remove(remark)
+        self._show_marks(track)
+        self._refresh_info()
+        self._on_selection()
+        self.status.set("Замечание снято")
+
+    def _copy_remarks(self):
+        text = remarks.for_chat()
+        if not text:
+            self.status.set("Замечаний пока нет: выделите такты, напишите что не нравится, «Запомнить замечание»")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.status.set(f"Скопировано замечаний: {text.count(chr(10))} — вставьте в чат с агентом (Ctrl+V)")
 
     # -- editing selected bars -------------------------------------------------
     def _on_selection(self):
@@ -360,8 +544,18 @@ class Studio(LegacyModeMixin, tk.Tk):
         for btn in (self.rewrite_btn, self.mute_btn, self.selection_btn):
             btn["state"] = "normal" if has and not self.busy else "disabled"
         self.undo_btn["state"] = "normal" if self.undo and not self.busy else "disabled"
+        self._remark_buttons(has)
         if has and self.mixpanel.section_mode.get():
             self.mixpanel.show(self._section_sound(b0, b1))
+
+    def _remark_buttons(self, has: bool):
+        self.remark_btn["state"] = "normal" if has and not self.busy else "disabled"
+        marked = False
+        if has:
+            track = self._open_track()
+            b0, b1 = self.timeline.sel
+            marked = any(r["bars"][0] <= b1 and r["bars"][1] > b0 for r in remarks.for_track(track, open_only=True))
+        self.unmark_btn["state"] = "normal" if marked and not self.busy else "disabled"
 
     # -- mixer: whole track or selected bars --------------------------------
     def _render(self, tune, cache):
@@ -383,7 +577,9 @@ class Studio(LegacyModeMixin, tk.Tk):
         """A slider moved (after a pause) or the mode switched: re-mix."""
         if self.busy or (self.tune is None and self.legacy is None):
             return
+        was_at = self.player.position() if self.player.playing else None
         self._stop()
+        self.resume_at = was_at
         if self.mode == "legacy":
             return self._legacy_apply_sound()
         if self.mixpanel.section_mode.get():
@@ -419,15 +615,6 @@ class Studio(LegacyModeMixin, tk.Tk):
         if self.mixpanel.section_mode.get():  # neutral sliders, or the next apply would re-create one
             self.mixpanel.show(Sound(reverb=0))
         self._apply_sound()
-
-    def _play_selection(self):
-        """Play the selected bars with a little context before and after."""
-        sel = self.timeline.selection_seconds()
-        if self.audio is None or sel is None:
-            return
-        a = max(0, int((sel[0] - 1.5) * self.sr))
-        b = min(len(self.audio), int((sel[1] + 1.5) * self.sr))
-        sd.play(self.audio[a:b], self.sr)
 
     def _edit(self, apply, status_text, remember: bool = True):
         """Apply a melody edit to the tune, re-render only what changed, play the selection.
@@ -470,12 +657,6 @@ class Studio(LegacyModeMixin, tk.Tk):
             refresh_lead(tune)
 
         self._edit(restore, "Возвращаю как было…", remember=False)
-
-    def _stop(self):
-        try:
-            sd.stop()
-        except Exception:  # noqa: BLE001
-            pass
 
     def _save(self, kind: str):
         if self.audio is None:
@@ -527,14 +708,15 @@ class Studio(LegacyModeMixin, tk.Tk):
             messagebox.showerror("Игра не найдена", f"Нет папки {MUSIC_DIR}")
             return
         if not messagebox.askyesno("Запись в игру", "Заменить все 13 треков игры новыми?\n"
-                                                     "На каждую сцену — своё зерно от текущего + номер сцены.\n"
-                                                     "Старые файлы останутся в истории git."):
+                                                     f"На каждую сцену — своё зерно от текущего + номер сцены.\n"
+                                                     f"Старые файлы останутся в истории git."):
             return
         seed = self.seed.get()
         self._install([(p, (seed + i, None, None, None, None, True)) for i, p in enumerate(PRESETS)],
                       "Записаны все 13 сцен в assets/audio/music")
 
     def _install(self, jobs, done_text):
+        self._stop()
         self._busy(True, "Записываю в игру…")
 
         def work():

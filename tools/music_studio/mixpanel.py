@@ -59,6 +59,10 @@ class MixPanel(ttk.Frame):
         ttk.Label(self, textvariable=self.note, style="Muted.TLabel").pack(anchor="w")
 
     # -- public ----------------------------------------------------------------
+    def add_header_button(self, text: str, command) -> None:
+        """A button at the right of the header, left of «Сброс» (used for «Убрать звуковые правки»)."""
+        ttk.Button(self.winfo_children()[0], text=text, command=command).pack(side="right", padx=(0, 6))
+
     def set_instruments(self, names: list[str]) -> None:
         self.instrument_box["values"] = [AS_IS, *names]
 

@@ -17,6 +17,9 @@ func _wav_ok(path: String) -> bool:
 
 func _test_sfx() -> void:
 	print("[Звук-фундамент v1.65]")
+	# манифест нужен уже проверкам track_for ниже: модуль самодостаточен и не
+	# зависит от того, загрузил ли его раньше другой модуль набора
+	SfxLib.ensure()
 	var cfg: Dictionary = _read_json("res://data/music.json")
 	_check(cfg is Dictionary and not cfg.is_empty(), "манифест data/music.json валиден")
 
@@ -99,4 +102,120 @@ func _test_sfx() -> void:
 	_check(absf(SfxLib.get_bus_vol("Music") - 0.5) < 0.001,
 			"громкость музыки сохраняется в user://")
 	SfxLib.set_bus_vol("Music", 0.75)
+
+	# 7) v3.2.1 (заказчик 02.12: «музыка накладывается или спешит», «в меню белый шум»)
+	#    а) слоёв-подложек в игре нет: манифест больше не тащит все 13 треков в «слои»
+	#       (13 плееров стартовали и глохли каждый кадр)
+	_check(cfg.get("layers", null) is Array and (cfg.get("layers", []) as Array).is_empty(),
+			"v3.2.1: layers пуст — ни один трек не числится слоем")
+	var dangling: Array = []
+	for st_key in cfg.get("states", {}):
+		var want_l: Dictionary = ((cfg["states"] as Dictionary)[st_key] as Dictionary).get("layers", {})
+		for layer_id in want_l:
+			if not (cfg.get("layers", []) as Array).has(layer_id):
+				dangling.append("%s:%s" % [st_key, layer_id])
+	_check(dangling.is_empty(), "v3.2.1: ни одно состояние не просит слой, которого нет в layers%s" % (
+			"" if dangling.is_empty() else " — " + ", ".join(dangling)))
+	#    б) кроссфейд посильный: играющий нарастает к 1, угасающий убывает к 0 ОТ СВОЕЙ
+	#       громкости — при переключении посреди фейда ничья громкость не вскакивает
+	_check(absf(SfxLib.fade_step(0.0, true, 0.25) - 0.25) < 1e-6 and SfxLib.fade_step(0.9, true, 0.25) == 1.0,
+			"v3.2.1: fade_step — новый трек нарастает до полной")
+	_check(absf(SfxLib.fade_step(0.4, false, 0.25) - 0.15) < 1e-6 and SfxLib.fade_step(0.1, false, 0.25) == 0.0,
+			"v3.2.1: fade_step — прежний трек угасает до нуля")
+	var g_mid := 0.0
+	for i in 4:   # второй трек нарастал 1.0 с из 1.5 с кроссфейда
+		g_mid = SfxLib.fade_step(g_mid, true, 0.25 / 1.5)
+	var at_switch := g_mid
+	g_mid = SfxLib.fade_step(g_mid, false, 0.25 / 1.5)
+	_check(at_switch < 0.7 and g_mid > 0.0 and g_mid < at_switch,
+			"v3.2.1: переключение посреди фейда — прежний трек догорает с текущей громкости (%.2f -> %.2f)" % [
+					at_switch, g_mid])
+	#    в) три плеера кроссфейда: двое могут догорать, не перезаписывая друг друга
+	_check(SfxLib.MUSIC_PLAYERS >= 3, "v3.2.1: плееров кроссфейда не меньше трёх (%d)" % SfxLib.MUSIC_PLAYERS)
+	#    г) каждый трек — ЛУП БЕЗ ШВА: длина ровно в тактах (без 3 с хвоста затухания,
+	#       который игра зацикливала — музыка стихала и начиналась заново каждые 30-80 с)
+	#       и в конце музыка звучит на уровне трека
+	var loops := {"mus_menu_v3": [68, 16], "mus_city_spring_v3": [86, 24], "mus_city_summer_v3": [82, 24],
+			"mus_city_autumn_v3": [74, 24], "mus_city_winter_v3": [56, 16], "mus_battle_v3": [138, 24],
+			"mus_world_v3": [84, 24], "mus_dungeon_base_v3": [58, 8], "mus_dungeon_dark_v3": [54, 8],
+			"mus_boss_v3": [132, 16], "mus_festival_v3": [144, 32], "mus_city_night_v3": [60, 8],
+			"mus_city_day_v3": [80, 8]}
+	var quiet_tail: Array = []
+	for stem in loops:
+		var spec: Array = loops[stem]
+		var want := roundi(float(spec[1]) * 4.0 * 60.0 / float(spec[0]) * 22050.0)
+		var got := _wav_frames("res://assets/audio/music/%s.wav" % stem)
+		_check(got == want, "v3.2.1: %s — ровно %d тактов, %d кадров" % [stem, int(spec[1]), got])
+		var tail := _wav_tail_ratio("res://assets/audio/music/%s.wav" % stem)
+		if tail < 0.25:
+			quiet_tail.append("%s(%.2f)" % [stem, tail])
+	_check(quiet_tail.is_empty(), "v3.2.1: в конце всех 13 треков музыка звучит, без 3 с затухания%s" % (
+			"" if quiet_tail.is_empty() else " — стихают: " + ", ".join(quiet_tail)))
+	#    д) музыка и звуки действий импортируются БЕЗ сжатия QOA: на 22 кГц оно добавляло
+	#       белый шум на −41 дБ от музыки (выше 5 кГц шума было столько же, сколько музыки)
+	var still_qoa: Array = []
+	for dir_path in ["res://assets/audio/music", "res://assets/audio/sfx"]:
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var fn := dir.get_next()
+		while fn != "":
+			if fn.ends_with(".wav.import") and _import_mode(dir_path + "/" + fn) == 2:
+				still_qoa.append(fn.trim_suffix(".wav.import"))
+			fn = dir.get_next()
+	_check(still_qoa.is_empty(), "v3.2.1: ни один WAV не сжат QOA (57 файлов)%s" % (
+			"" if still_qoa.is_empty() else " — сжаты: " + ", ".join(still_qoa)))
 	print("[Звук] готово")
+
+
+## Кадров в WAV (16 бит, стерео) — размер блока data / 4.
+func _wav_frames(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return -1
+	f.seek(40)   # RIFF(12) + fmt (8+16) + «data»(4) + размер(4)
+	var size := f.get_32()
+	f = null
+	return size / 4
+
+
+## Громкость (линейно) последних 0.5 с трека относительно всего трека.
+func _wav_tail_ratio(path: String) -> float:
+	var n := _wav_frames(path)
+	if n < 22050:
+		return 0.0
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return 0.0
+	var half := 11025
+	f.seek(44 + (n - half) * 4)
+	var t2 := 0.0
+	for i in half:                      # левый канал последних 0.5 с
+		var v := float(f.get_16())
+		f.get_16()                      # правый канал — мимо
+		t2 += v * v
+	t2 /= float(half)
+	var a2 := 0.0
+	var count := 0
+	for i in range(0, n, 8):            # каждый 8-й кадр — левый канал
+		f.seek(44 + i * 4)
+		var w := float(f.get_16())
+		a2 += w * w
+		count += 1
+	f = null
+	a2 /= float(maxi(1, count))
+	return sqrt(t2 / maxf(a2, 1.0))
+
+
+## compress/mode из .import-файла (0 = PCM, 2 = QOA); −1 если файла нет.
+func _import_mode(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return -1
+	var txt := f.get_as_text()
+	f = null
+	for line in txt.split("\n"):
+		if line.begins_with("compress/mode="):
+			return int(line.trim_prefix("compress/mode="))
+	return -1

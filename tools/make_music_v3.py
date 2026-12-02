@@ -252,10 +252,29 @@ def convolve_reverb(x, wet=0.26, tone=4200):
     return x + wet * wet_sig
 
 
+RELEASE = 0.012  # s: fade-out at the end of every sound placed into the mix
+
+
+def release(sig):
+    """Отпуск в конце любого звука (v3.2.1). Раньше струна обрывалась ступенькой на
+    5-10 % пика (у каждой десятой ~20 %), а у коротких ударов циклический фильтр
+    заворачивал начало хлопка в его конец — щелчки «шп» на каждой ноте. Здесь гасится
+    одно место, через которое проходят все инструменты; случайные числа не трогает.
+    Отпуск короткий (12 мс, не длиннее четверти звука) намеренно: ступенька за 12 мс —
+    не щелчок, а характер звука не меняется (в празднике 69 % звуков короче 0.18 с)."""
+    n = len(sig)
+    rel = min(n // 4, int(RELEASE * SR))
+    if rel > 1:
+        sig = sig.copy()
+        sig[-rel:] *= np.cos(np.linspace(0.0, np.pi / 2, rel)) ** 2
+    return sig
+
+
 def place(buf, t_s, sig, pan=0.0):
     i = int(t_s * SR)
     if i < 0 or i >= len(buf):
         return
+    sig = release(sig)
     seg = sig[: len(buf) - i]
     gl = np.sqrt(0.5 * (1.0 - pan))
     gr = np.sqrt(0.5 * (1.0 + pan))
@@ -263,14 +282,25 @@ def place(buf, t_s, sig, pan=0.0):
     buf[i: i + len(seg), 1] += seg * gr
 
 
+TAIL = 3.0  # секунды после последнего такта: дотекают ноты и реверберация
+
+
 def render(out_path):
-    """Синтез 44.1к -> реверб -> lowpass 10к -> 22050 стерео (формат треков)."""
-    n = int((total + 3.0) * SR)
+    """Синтез 44.1к -> реверб -> lowpass 10к -> ЛУП БЕЗ ШВА -> 22050 стерео (формат треков).
+    v3.2.1: длина файла = ровно такты (total). Раньше в файл шёл и хвост TAIL секунд
+    затухания, игра зацикливала его вместе с музыкой — каждые 30-80 с музыка стихала
+    на ~3 с и начиналась заново. Теперь хвост возвращается на начало трека: в лупе
+    последние такты перетекают в первые без паузы и без щелчка."""
+    n = int((total + TAIL) * SR)
     buf = np.zeros((n, 2))
     for t, sig, pan in ev:
         place(buf, t, sig, pan)
     for ch, tone, wet in ((0, 4300, 0.27), (1, 3600, 0.24)):
         buf[:, ch] = convolve_reverb(buf[:, ch], wet, tone)
+    loop_n = 2 * int(round(total * (SR // 2)))   # целое число кадров НА ВЫХОДЕ (22050)
+    tail = buf[loop_n:]
+    buf = buf[:loop_n]
+    buf[:len(tail)] += tail
     peak = np.max(np.abs(buf))
     if peak > 0:
         buf *= 0.86 / peak
@@ -402,7 +432,12 @@ for cycle in range(3):
         ev.append((t0 + 3.5 * BAR / 4.0, tick(0.06), -0.3))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
         for off, ni, dur, vel in MELO[k2 * 3: k2 * 3 + 3]:
-            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах
+            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах.
+            # v3.2.1 (заказчик 02.12: «одна струна выбивается или спешит»): перепощипки
+            # длинной ноты — по ВОСЬМЫМ (0.5 доли), как перебор и барабан. Было по третям
+            # доли: 41 щипок трека стоял за 90-110 мс до прямой восьмой — на слух спешит.
+            # Число вызовов ks_pluck то же, что было: иначе сбивается генератор случайных
+            # чисел и все следующие треки перерисовываются другими шумами и микротаимингом.
             f_m = midi2f(SCALE[ni])
             tt0 = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.35, 0.35))
@@ -411,9 +446,11 @@ for cycle in range(3):
                 v2 = vel * (1.0 if k16 == 0 else 0.6)
                 sig = ks_pluck(f_m, dur / float(n_str) * 1.25, v2,
                         damp=0.9955, lp=6500, pick=0.2)
-                ev.append((tt0 + k16 * dur / float(n_str), sig, pan))
-                ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
-                        sig * 0.4, -pan))
+                at = k16 * 0.5 * BAR / 4.0          # доли 0, 0.5, 1.0 — по сетке
+                if n_str == 3 and k16 * 0.5 > dur - 0.05:
+                    continue                          # перепощипок за пределами ноты не ставим
+                ev.append((tt0 + at, sig, pan))
+                ev.append((tt0 + at + 0.011, sig * 0.4, -pan))
         # птицы: 1-2 щелчка в такте через такт, тише на 2-м круге
 render(os.path.join(MUS, "mus_city_spring_v3.wav"))
 
@@ -442,7 +479,8 @@ for cycle in range(3):
         ev.append((t0 + 2 * BAR / 4.0, thump2(0.12), 0.1))
         k2 = (cycle * len(PROG) + i) % (len(MELO) // 3)
         for off, ni, dur, vel in MELO[k2 * 3: k2 * 3 + 3]:
-            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах
+            # v3.1.6: KS-балалайка + мини-тремоло на длинных нотах.
+            # v3.2.1: перепощипки по восьмым — та же правка, что у весны (см. выше)
             f_m = midi2f(SCALE[ni])
             tt0 = t0 + off * BAR / 4.0 + float(rng.uniform(-0.015, 0.015))
             pan = float(rng.uniform(-0.35, 0.35))
@@ -451,9 +489,11 @@ for cycle in range(3):
                 v2 = vel * (1.0 if k16 == 0 else 0.6)
                 sig = ks_pluck(f_m, dur / float(n_str) * 1.25, v2,
                         damp=0.9955, lp=6500, pick=0.2)
-                ev.append((tt0 + k16 * dur / float(n_str), sig, pan))
-                ev.append((tt0 + k16 * dur / float(n_str) + 0.011,
-                        sig * 0.4, -pan))
+                at = k16 * 0.5 * BAR / 4.0
+                if n_str == 3 and k16 * 0.5 > dur - 0.05:
+                    continue
+                ev.append((tt0 + at, sig, pan))
+                ev.append((tt0 + at + 0.011, sig * 0.4, -pan))
 render(os.path.join(MUS, "mus_city_summer_v3.wav"))
 
 # ---------------------------------------------------------------- осень

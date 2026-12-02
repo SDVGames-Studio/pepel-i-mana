@@ -93,6 +93,7 @@ class LegacyModeMixin:
         self.mixpanel.show(Sound(reverb=0))
         self._refresh_sections()
         self.timeline.show(track)
+        self._show_marks(track.path.stem)
         self._legacy_audio_ready(self.base.copy())
         key = f"{track.tonic} {track.mode.replace('_', ' ')}" if track.path.stem in legacy.LEGACY else "темп и тональность неизвестны"
         self._show(f"Трек игры: {track.title}\n{track.bpm} bpm · {key} · {track.seconds:.1f} с · {track.sr} Гц\n"
@@ -122,6 +123,7 @@ class LegacyModeMixin:
         self.paste_btn["state"] = "normal" if ready and self.copied else "disabled"
         self.selection_btn["state"] = "normal" if ready and self.audio is not None else "disabled"
         self.undo_btn["state"] = "normal" if self.undo and not self.busy else "disabled"
+        self._remark_buttons(ready)
         if sel and self.mixpanel.section_mode.get():
             self.mixpanel.show(self._section_sound(b0, b1))
 

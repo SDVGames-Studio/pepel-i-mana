@@ -10,6 +10,11 @@ extends Object
 ## Музыкальный директор (состояния/переходы/слои) — data/music.json +
 ## SfxLib.director_tick(state) — выбор трека (редкий тик) и SfxLib.smooth_tick(delta)
 ## — кроссфейд/слои каждый кадр; зовёт sfx_director.gd (автозагрузка).
+## v3.2.1 (заказчик 02.12: «музыка накладывается или спешит»): кроссфейд ведётся
+## ПОСИЛЬНО для каждого плеера — при частых переключениях угасающий трек догорает с
+## текущей громкости, а не вскакивает обратно на полную; слой, которого ни одно
+## состояние не просит, не заводится (13 плееров стартовали и глохли каждый кадр);
+## loop_end округляется до целого числа кадров.
 
 const MANIFEST := "res://data/music.json"
 const SETTINGS := "user://audio_settings.json"
@@ -18,12 +23,12 @@ static var _cfg: Dictionary = {}
 static var _ready := false
 static var _streams: Dictionary = {}      # путь -> AudioStreamWAV
 static var _sfx_pool: Array = []
-static var _music_a: AudioStreamPlayer = null
-static var _music_b: AudioStreamPlayer = null
+const MUSIC_PLAYERS := 3                  # v3.2.1: три плеера кроссфейда — при частых переключениях прежние треки догорают каждый сам
+static var _music_players: Array = []     # AudioStreamPlayer-ы кроссфейда
 static var _music_active: AudioStreamPlayer = null
 static var _music_track := ""
 static var _last_state: Dictionary = {}   # v3.2.0: состояние последнего director_tick — для smooth_tick
-static var _fade_t := 1.0
+static var _gain: Dictionary = {}         # v3.2.1: плеер -> его ход фейда 0..1 (1 = полная громкость)
 static var _layers: Dictionary = {}       # id слоя -> AudioStreamPlayer
 static var _layer_target: Dictionary = {}
 static var _vol := {"Master": 1.0, "Music": 0.75, "SFX": 0.9, "UI": 0.8, "Ambient": 0.7}
@@ -67,9 +72,13 @@ static func ensure() -> void:
 		p.bus = "SFX"
 		root.call_deferred("add_child", p)
 		_sfx_pool.append(p)
-	_music_a = _mk_player(root, "Music")
-	_music_b = _mk_player(root, "Music")
-	_music_active = _music_a
+	_music_players.clear()
+	for i in MUSIC_PLAYERS:
+		var mp := _mk_player(root, "Music")
+		mp.volume_db = -60.0
+		_music_players.append(mp)
+		_gain[mp] = 0.0
+	_music_active = _music_players[0]
 	# v1.65.1 фикс: «layers» в манифесте — МАССИВ id (было .keys() на массиве —
 	# крэш ensure() посреди инициализации = полная тишина в игре)
 	for layer_id in _cfg.get("layers", []):
@@ -184,33 +193,43 @@ static func _switch_music(track: String) -> void:
 	var stream := _stream("assets/audio/music/%s.wav" % track, true)
 	if stream == null:
 		return
-	# кроссфейд: новый в плеер B, старый угасает
-	var idle := _music_b if _music_active == _music_a else _music_a
-	var fade_out := _music_active
+	# кроссфейд: новый трек — в свободный плеер, с нуля; прежний догорает со СВОЕЙ
+	# текущей громкости (v3.2.1). Свободнее всех — остановленный, иначе самый тихий.
+	var idle: AudioStreamPlayer = null
+	for p in _music_players:
+		if p == _music_active:
+			continue
+		if idle == null or (not p.playing and idle.playing) \
+				or (p.playing == idle.playing and float(_gain.get(p, 0.0)) < float(_gain.get(idle, 0.0))):
+			idle = p
+	if idle == null:
+		return
+	idle.stop()
 	idle.stream = stream
 	idle.volume_db = -60.0
 	idle.play()
 	_music_active = idle
-	_fade_t = 0.0
+	_gain[idle] = 0.0
 	_fade_tick(0.0)
-	# угасающий глушим по завершении фейда (в _fade_tick)
+	# угасающие глушатся по завершении фейда (в _fade_tick)
+
+
+## Чистая математика кроссфейда (тестируется headless): за шаг step играющий
+## трек нарастает к 1, угасающий убывает к 0 — от СВОЕЙ текущей громкости, поэтому
+## при переключении посреди фейда ничья громкость не вскакивает.
+static func fade_step(gain: float, active: bool, step: float) -> float:
+	return minf(1.0, gain + step) if active else maxf(0.0, gain - step)
 
 
 static func _fade_tick(delta: float) -> void:
-	var cross: float = float(_cfg.get("crossfade", 1.5))
-	if _fade_t < 1.0:
-		_fade_t = minf(1.0, _fade_t + delta / maxf(0.1, cross))
-		var k := _fade_t
-		if _music_active != null:
-			_music_active.volume_db = linear_to_db(clampf(k, 0.02, 1.0) * _vol.get("Music", 0.75))
-		var other := _music_b if _music_active == _music_a else _music_a
-		if other != null and other.playing:
-			other.volume_db = linear_to_db(clampf(1.0 - k, 0.0, 1.0) * _vol.get("Music", 0.75))
-			if k >= 1.0:
-				other.stop()
-	else:
-		if _music_active != null:
-			_music_active.volume_db = linear_to_db(_vol.get("Music", 0.75))
+	var cross: float = maxf(0.1, float(_cfg.get("crossfade", 1.5)))
+	var step := delta / cross
+	for p in _music_players:
+		var g: float = fade_step(float(_gain.get(p, 0.0)), p == _music_active, step)
+		_gain[p] = g
+		if p != _music_active and g <= 0.0 and p.playing:
+			p.stop()
+		p.volume_db = linear_to_db(maxf(g * _vol.get("Music", 0.75), 0.0001))
 
 
 static func _layers_tick(state: Dictionary, delta: float) -> void:
@@ -228,6 +247,8 @@ static func _layers_tick(state: Dictionary, delta: float) -> void:
 		if not p.is_inside_tree():
 			continue   # v1.65.1: deferred ещё не отработал
 		if not p.playing:
+			if target <= 0.0:
+				continue   # v3.2.1: слой, которого ни одно состояние не просит, не заводим
 			var stream := _stream("assets/audio/music/%s.wav" % id, true)
 			if stream == null:
 				continue
@@ -276,7 +297,8 @@ static func _stream(path: String, loop: bool) -> AudioStreamWAV:
 		stream = stream.duplicate()
 		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		stream.loop_begin = 0
-		stream.loop_end = int(stream.get_length() * stream.mix_rate)
+		# v3.2.1: до целого кадра — int() на длине с дробью резал последний кадр трека
+		stream.loop_end = roundi(stream.get_length() * stream.mix_rate)
 	_streams[key] = stream
 	return _streams[key]
 
