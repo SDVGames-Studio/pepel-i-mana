@@ -91,7 +91,10 @@ func _species_for_biome(biome: String) -> Array:
 
 
 ## Тик мира: звери бродят; мирные убегают от героя, волк гонится за ближайшим
-## мирным (догнал — жертва исчезает, хищник «сыт» и замирает).
+## мирным (догнал — жертва исчезает, хищник «сыт» и замирает). Каждому зверю
+## выставляется moving (сдвинулся в этот тик) и flip (идёт влево) — по ним
+## отрисовка выбирает бег/стойку и поворот спрайта (v3.2.2: до этого на карте
+## мира все звери, кроме рыбы, бежали на месте, не сходя с точки).
 func update(delta: float, hero_px: Vector2) -> void:
 	var scfg: Dictionary = cfg.get("spawn", {})
 	var despawn := float(scfg.get("despawn_dist", 24.0)) * 32.0
@@ -99,43 +102,52 @@ func update(delta: float, hero_px: Vector2) -> void:
 	var gone: Array = []
 	for a in fauna:
 		var def := species_def(String(a["kind"]))
-		if def.is_empty():
+		if def.is_empty() or (a["px"] as Vector2).distance_to(hero_px) > despawn:
 			gone.append(a)
 			continue
-		if a["px"].distance_to(hero_px) > despawn:
-			gone.append(a)
-			continue
-		var speed := float(def.get("speed", 50.0))
-		var behavior := String(def.get("behavior", "flee"))
-		var to_hero: Vector2 = hero_px - a["px"]
-		if behavior == "fish":
-			continue   # рыба плавает на месте (плеск — отрисовка)
-		if behavior == "flee" and to_hero.length() < flee:
-			a["px"] -= to_hero.normalized() * speed * delta
-			a["wait"] = 1.0
-			continue
-		if behavior == "hunt":
-			var prey := _nearest_prey(a)
-			if not prey.is_empty():
-				var to_prey: Vector2 = prey["px"] - a["px"]
-				if to_prey.length() > 10.0:
-					a["px"] += to_prey.normalized() * speed * delta
-				else:
-					gone.append(prey)   # волк догнал — зверь исчез
-					a["wait"] = 3.0
-				continue
-		# спокойное блуждание по своим тайлам
-		a["wait"] = float(a["wait"]) - delta
-		if a["wait"] <= 0.0:
-			a["tx"] = _wander_target(a["px"])
-			a["wait"] = _rng.randf_range(1.5, 4.0)
-		if (a["tx"] as Vector2) != Vector2.ZERO:
-			var to: Vector2 = a["tx"] - a["px"]
-			if to.length() > 4.0:
-				a["px"] += to.normalized() * speed * 0.4 * delta
+		var p0: Vector2 = a["px"]
+		_step_animal(a, def, delta, hero_px, flee, gone)
+		var p1: Vector2 = a["px"]
+		a["moving"] = not p0.is_equal_approx(p1)
+		if not is_equal_approx(p1.x, p0.x):
+			a["flip"] = p1.x < p0.x
 	for a2 in gone:
 		if fauna.has(a2):
 			fauna.erase(a2)
+
+
+## Один зверь за тик: рыба стоит, мирный убегает, хищник гонится, прочее блуждает.
+## Догнанная хищником жертва попадает в gone.
+func _step_animal(a: Dictionary, def: Dictionary, delta: float, hero_px: Vector2,
+		flee: float, gone: Array) -> void:
+	var speed := float(def.get("speed", 50.0))
+	var behavior := String(def.get("behavior", "flee"))
+	var to_hero: Vector2 = hero_px - a["px"]
+	if behavior == "fish":
+		return   # рыба плавает на месте (плеск — отрисовка)
+	if behavior == "flee" and to_hero.length() < flee:
+		a["px"] -= to_hero.normalized() * speed * delta
+		a["wait"] = 1.0
+		return
+	if behavior == "hunt":
+		var prey := _nearest_prey(a)
+		if not prey.is_empty():
+			var to_prey: Vector2 = prey["px"] - a["px"]
+			if to_prey.length() > 10.0:
+				a["px"] += to_prey.normalized() * speed * delta
+			else:
+				gone.append(prey)   # хищник догнал — зверь исчез
+				a["wait"] = 3.0
+			return
+	# спокойное блуждание по своим тайлам
+	a["wait"] = float(a["wait"]) - delta
+	if a["wait"] <= 0.0:
+		a["tx"] = _wander_target(a["px"])
+		a["wait"] = _rng.randf_range(1.5, 4.0)
+	if (a["tx"] as Vector2) != Vector2.ZERO:
+		var to: Vector2 = a["tx"] - a["px"]
+		if to.length() > 4.0:
+			a["px"] += to.normalized() * speed * 0.4 * delta
 
 
 func _wander_target(px: Vector2) -> Vector2:
@@ -192,11 +204,22 @@ func interact(hero_px: Vector2) -> Dictionary:
 	if best.is_empty():
 		return {}
 	var kind := String(best["kind"])
-	var def := species_def(kind)
-	var drops: Array = []
-	for d in def.get("drop", []):
-		var n := _rng.randi_range(int((d["count"] as Array)[0]), int((d["count"] as Array)[1]))
-		if n > 0:
-			drops.append({"id": String(d["id"]), "count": n})
+	var drops: Array = roll_drops(species_def(kind).get("drop", []), _rng)
 	fauna.erase(best)
 	return {"kind": kind, "drops": drops}
+
+
+## Добыча со зверя: [{id, count}] по списку drop из fauna.json (общая для карты
+## мира, города и данжей). count — [мин, макс]; одного числа или отсутствующего
+## count хватает как 1 — v3.2.2: у медведя и лося count не было, и охота на них
+## падала ошибкой: добычи нет, зверь остаётся.
+static func roll_drops(drop: Array, rng: RandomNumberGenerator) -> Array:
+	var out: Array = []
+	for d in drop:
+		var span: Variant = d.get("count", [1, 1])
+		if not (span is Array):
+			span = [span, span]
+		var n := rng.randi_range(maxi(0, int(span[0])), maxi(0, int(span[1])))
+		if n > 0:
+			out.append({"id": String(d["id"]), "count": n})
+	return out

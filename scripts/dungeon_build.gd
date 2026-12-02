@@ -2,6 +2,8 @@
 # ловушки/босс), лут и заклинания героя. Один класс, поведение не меняется.
 extends "res://scripts/dungeon_base.gd"
 
+const FaunaScript := preload("res://scripts/world_fauna.gd")   # roll_drops — добыча со зверя
+
 func _build_walls() -> void:
 	var body := StaticBody2D.new()
 	body.name = "Walls"
@@ -258,11 +260,9 @@ func _on_fauna_slain(creature) -> void:
 			def = s
 			break
 	var parts := PackedStringArray()
-	for d in def.get("drop", []):
-		var n := _loot_rng.randi_range(int((d["count"] as Array)[0]), int((d["count"] as Array)[1]))
-		if n > 0:
-			Game.add_item(String(d["id"]), n)
-			parts.append("%s ×%d" % [Loc.t("item." + String(d["id"])), n])
+	for drop: Dictionary in FaunaScript.roll_drops(def.get("drop", []), _loot_rng):   # v3.2.2: общая с миром и городом
+		Game.add_item(String(drop["id"]), int(drop["count"]))
+		parts.append("%s ×%d" % [Loc.t("item." + String(drop["id"])), int(drop["count"])])
 	hud.toast(Loc.t("world.hunt_got") % [Loc.t("fauna." + kind), ", ".join(parts)])
 
 

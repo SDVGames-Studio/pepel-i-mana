@@ -3,6 +3,8 @@
 # war -> nature -> threat — это один класс, поведение не меняется.
 extends "res://scripts/city_sim_war.gd"
 
+const FaunaScript := preload("res://scripts/world_fauna.gd")   # roll_drops — добыча со зверя
+
 ## ==================== УЛЕЙ МУТАНТОВ (v1.44, «Новый мир v2») ==============
 
 ## Тик улья: постройка у аномалии, роли, рост от запаса, волны.
@@ -523,10 +525,7 @@ func hero_hit_animal(origin_px: Vector2, facing: Vector2, range_px: float, arc_d
 		for s in fcfg.get("species", []):
 			if String(s["id"]) != kind:
 				continue
-			for d in s.get("drop", []):
-				var n := _event_rng.randi_range(int((d["count"] as Array)[0]), int((d["count"] as Array)[1]))
-				if n > 0:
-					drops.append({"id": String(d["id"]), "count": n})
+			drops = FaunaScript.roll_drops(s.get("drop", []), _event_rng)   # v3.2.2: общая с миром и данжем
 	animals.erase(best)
 	return {"kind": kind, "drops": drops}
 

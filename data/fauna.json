@@ -1,5 +1,5 @@
 {
-	"_note": "Мирная фауна и хищники карты мира (M14-C, issue #3 T01). behavior: flee — убегает от героя (охота по E), hunt — хищник охотится на мирных (героя не трогает: бой только в данжах), fish — водная, добывается по E у воды. drop — выпадает через стандартный лут (loot.json) при охоте. Спавн — вокруг героя на открытых тайлах, по биому тайла.",
+	"_note": "Мирная фауна и хищники карты мира (M14-C, issue #3 T01). behavior: flee — убегает от героя (охота по E), hunt — хищник охотится на мирных (героя не трогает: бой только в данжах), fish — водная, добывается по E у воды. drop — выпадает через стандартный лут (loot.json) при охоте; count — [мин, макс], без него 1 (v3.2.2: у медведя и лося его не было — охота на них падала с ошибкой, добычи не было). art.frames — ТОЛЬКО кадры своего вида: e:an_<id>_<n>, первые idle_n — стойка, остальные — бег (8 fps). Вторая нарезка e:an_<id>_b_<n> — отдельный набор: с основным НЕ смешивать (иначе зверь на бегу меняет позу и пропорции). v1.87–v3.2.1: птица была нарисована кадрами волка, волк — вороны, заяц — лисы, лиса — зайца (заказчик 02.12: «меняют один образ на другой»). Спавн — вокруг героя на открытых тайлах, по биому тайла.",
 	"spawn": {
 		"max_active": 12,
 		"chance_per_reveal": 0.1,
@@ -63,13 +63,18 @@
 			"color": "#5a4638",
 			"drop": [
 				{
-					"id": "meat"
+					"id": "meat",
+					"count": [
+						2,
+						2
+					]
 				},
 				{
-					"id": "hide"
-				},
-				{
-					"id": "meat"
+					"id": "hide",
+					"count": [
+						1,
+						1
+					]
 				}
 			],
 			"art": {
@@ -99,13 +104,18 @@
 			"color": "#7a6a52",
 			"drop": [
 				{
-					"id": "meat"
+					"id": "meat",
+					"count": [
+						2,
+						2
+					]
 				},
 				{
-					"id": "hide"
-				},
-				{
-					"id": "meat"
+					"id": "hide",
+					"count": [
+						1,
+						1
+					]
 				}
 			],
 			"art": {
@@ -175,18 +185,12 @@
 			"size": 0.55,
 			"art": {
 				"frames": [
-					"e:an_wolf_1",
-					"e:an_wolf_2",
-					"e:an_wolf_3",
-					"e:an_wolf_4",
-					"e:an_wolf_5",
-					"e:an_wolf_6",
-					"e:an_bird_b_1",
-					"e:an_bird_b_2",
-					"e:an_bird_b_3",
-					"e:an_bird_b_4",
-					"e:an_bird_b_5",
-					"e:an_bird_b_6"
+					"e:an_bird_1",
+					"e:an_bird_2",
+					"e:an_bird_3",
+					"e:an_bird_4",
+					"e:an_bird_5",
+					"e:an_bird_6"
 				],
 				"idle_n": 2,
 				"h": 16.0
@@ -214,18 +218,12 @@
 			"size": 0.5,
 			"art": {
 				"frames": [
-					"e:an_fox_1",
-					"e:an_fox_2",
-					"e:an_fox_3",
-					"e:an_fox_4",
-					"e:an_fox_5",
-					"e:an_fox_6",
-					"e:an_hare_b_1",
-					"e:an_hare_b_2",
-					"e:an_hare_b_3",
-					"e:an_hare_b_4",
-					"e:an_hare_b_5",
-					"e:an_hare_b_6"
+					"e:an_hare_1",
+					"e:an_hare_2",
+					"e:an_hare_3",
+					"e:an_hare_4",
+					"e:an_hare_5",
+					"e:an_hare_6"
 				],
 				"idle_n": 2,
 				"h": 20.0
@@ -253,18 +251,12 @@
 			"size": 0.7,
 			"art": {
 				"frames": [
-					"e:an_hare_1",
-					"e:an_hare_2",
-					"e:an_hare_3",
-					"e:an_hare_4",
-					"e:an_hare_5",
-					"e:an_hare_6",
-					"e:an_fox_b_1",
-					"e:an_fox_b_2",
-					"e:an_fox_b_3",
-					"e:an_fox_b_4",
-					"e:an_fox_b_5",
-					"e:an_fox_b_6"
+					"e:an_fox_1",
+					"e:an_fox_2",
+					"e:an_fox_3",
+					"e:an_fox_4",
+					"e:an_fox_5",
+					"e:an_fox_6"
 				],
 				"idle_n": 2,
 				"h": 28.0
@@ -300,18 +292,12 @@
 			"size": 0.85,
 			"art": {
 				"frames": [
-					"e:an_bird_1",
-					"e:an_bird_2",
-					"e:an_bird_3",
-					"e:an_bird_4",
-					"e:an_bird_5",
-					"e:an_bird_6",
-					"e:an_wolf_b_1",
-					"e:an_wolf_b_2",
-					"e:an_wolf_b_3",
-					"e:an_wolf_b_4",
-					"e:an_wolf_b_5",
-					"e:an_wolf_b_6"
+					"e:an_wolf_1",
+					"e:an_wolf_2",
+					"e:an_wolf_3",
+					"e:an_wolf_4",
+					"e:an_wolf_5",
+					"e:an_wolf_6"
 				],
 				"idle_n": 2,
 				"h": 40.0
@@ -348,13 +334,7 @@
 					"e:an_fish_1",
 					"e:an_fish_2",
 					"e:an_fish_3",
-					"e:an_fish_4",
-					"e:an_fish_b_1",
-					"e:an_fish_b_2",
-					"e:an_fish_b_3",
-					"e:an_fish_b_4",
-					"e:an_fish_b_5",
-					"e:an_fish_b_6"
+					"e:an_fish_4"
 				],
 				"idle_n": 2,
 				"h": 14.0
@@ -384,13 +364,7 @@
 					"e:an_toad_1",
 					"e:an_toad_2",
 					"e:an_toad_3",
-					"e:an_toad_4",
-					"e:an_toad_b_1",
-					"e:an_toad_b_2",
-					"e:an_toad_b_3",
-					"e:an_toad_b_4",
-					"e:an_toad_b_5",
-					"e:an_toad_b_6"
+					"e:an_toad_4"
 				],
 				"idle_n": 2,
 				"h": 18.0

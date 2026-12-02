@@ -312,7 +312,11 @@ const BLOCKS := [
 	["res://tests/test_v304.gd", [
 		"_test_manifest_wiring",
 		"_test_track_for",
-]],
+	]],
+	["res://tests/test_fauna.gd", [
+		"_test_fauna_looks",
+		"_test_fauna_loot",
+	]],
 ]
 
 

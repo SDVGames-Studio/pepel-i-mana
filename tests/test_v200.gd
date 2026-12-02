@@ -46,12 +46,15 @@ func _test_fauna_b() -> void:
 	var counts := {}
 	for s in (f["species"] as Array):
 		counts[String(s["id"])] = ((s.get("art", {}) as Dictionary).get("frames", []) as Array).size()
-	_check(int(counts.get("wolf", 0)) == 12, "волк: 6 старых + 6 кадров B")
-	_check(int(counts.get("fox", 0)) == 12, "лиса: 6 + 6 B")
-	_check(int(counts.get("hare", 0)) == 12, "заяц: 6 + 6 B")
-	_check(int(counts.get("bird", 0)) == 12, "ворон: 6 + 6 B")
-	_check(int(counts.get("fish", 0)) == 10, "рыба: 4 + 6 B")
-	_check(int(counts.get("toad", 0)) == 10, "жаба: 4 + 6 B")
+	# v3.2.2: кадры B — отдельный набор, в анимацию вида не подмешиваются
+	# (на бегу зверь менял позу и пропорции; у волка/лисы/зайца/ворона ещё и
+	# основные кадры стояли чужие — заказчик 02.12: «меняют один образ на другой»)
+	_check(int(counts.get("wolf", 0)) == 6, "волк: 6 своих кадров (B — отдельный набор)")
+	_check(int(counts.get("fox", 0)) == 6, "лиса: 6 своих кадров")
+	_check(int(counts.get("hare", 0)) == 6, "заяц: 6 своих кадров")
+	_check(int(counts.get("bird", 0)) == 6, "ворон: 6 своих кадров")
+	_check(int(counts.get("fish", 0)) == 4, "рыба: 4 своих кадра")
+	_check(int(counts.get("toad", 0)) == 4, "жаба: 4 своих кадра")
 	var ok := true
 	for s2 in (f["species"] as Array):
 		for ref in ((s2.get("art", {}) as Dictionary).get("frames", []) as Array):

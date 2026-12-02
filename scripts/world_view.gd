@@ -781,10 +781,12 @@ func _draw_animal(a: Dictionary, def: Dictionary) -> void:
 		return
 	var pos: Vector2 = a["px"]
 	# волна 2026-11-23: спрайты зверей из листов заказчика (кадры айдл/бег)
+	# v3.2.2: бежит только тот, кто сдвинулся в этот тик (world_fauna ставит moving/
+	# flip) — раньше на карте мира все, кроме рыбы, бежали на месте
 	var art: Dictionary = def.get("art", {})
 	if not art.is_empty() and Assets.draw_animal_art(self, art,
 			pos + Vector2(0, -2.0 * float(def.get("size", 1.0))),
-			not String(def.get("behavior", "")) == "fish",
+			bool(a.get("moving", false)),
 			_time + float(a["id"]) * 0.31, bool(a.get("flip", false))):
 		return
 	var col := Color(String(def.get("color", "#cccccc")))
