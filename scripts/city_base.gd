@@ -174,8 +174,6 @@ func _ready() -> void:
 	if guest:
 		hud.toast(Loc.t("city.guest_banner"))
 	hero.died.connect(_on_hero_down)
-	if not guest:
-		_deposit_loot()   # лут из данжа выгружается только в своём городе
 	# v1.80.4: диагностика ассетов города (как composer_diag.txt) — если у
 	# заказчика «жители квадратами»/пропал арт, файл скажет, что не
 	# загрузилось в его билде
@@ -224,6 +222,10 @@ func _ready() -> void:
 	# донесения-письма (v1.53): крупные события справа, читается/закрывается
 	_notices = load("res://scripts/notice_feed.gd").new()
 	add_child(_notices)
+	if not guest:
+		# лут из похода выгружается только в своём городе; v3.2.3: после панели
+		# писем — сдача приходит письмом (тост в городе молчит с v2.6.4)
+		_deposit_loot()
 	# v1.55: ежедневное соперничество регионов — события уходят ПИСЬМАМИ
 	if not guest and Game.npc_cities != null:
 		sim.rivalry_cb = func() -> void:
@@ -352,7 +354,7 @@ func _deposit_loot() -> void:
 	if not died and Game.loot_total() > 0:
 		parts.append(Loc.t("city.last_run_ok") % _leftover_line())
 	if not parts.is_empty():
-		hud.toast("   ".join(parts))
+		_letter("loot_deposit", "   ".join(parts))   # v3.2.3: письмо вместо молчащего тоста
 	Game.last_run_death = false
 
 
@@ -399,9 +401,19 @@ func _wd_loop() -> void:
 	while _wd_on and is_inside_tree():
 		OS.delay_msec(1000)
 		var stall: int = Time.get_ticks_usec() - _hb_us
-		if stall > 5000000 and sim != null and not get_tree().paused 				and not Game.is_minimized():
+		if stall > 5000000 and sim != null and not get_tree().paused \
+				and not is_game_minimized():   # v3.2.3: прежде тут был вызов несуществующего метода is_minimized у Game
 			_dump_freeze(stall)
 			OS.delay_msec(3000)
+
+
+## Свёрнуто ли окно игры: в свёрнутом окне кадры не рисуются, и «застой» ложный.
+## v3.2.3: страж звал несуществующий метод is_minimized у Game (с v2.6.7) — на первом
+## же настоящем застое поток падал с ошибкой, дамп не писался, страж умирал.
+static func is_game_minimized() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false   # без окна: для тестов и прогонов без графики
+	return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
 
 
 ## Контекст зависшей игры — в лог (вызывается из потока-стража).

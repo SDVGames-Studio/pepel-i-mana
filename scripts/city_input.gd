@@ -2,6 +2,10 @@
 # дорог/переноса/посадки, пауза и зум. Один класс, поведение не меняется.
 extends "res://scripts/city_events.gd"
 
+const LootPopup := preload("res://scripts/loot_popup.gd")
+const LootText := preload("res://scripts/loot_text.gd")
+const HUNT_FOOD := ["meat", "fish_raw"]   # добыча охоты, которая сразу идёт в еду города
+
 func _unhandled_input(event: InputEvent) -> void:
 	# v1.50 «Живая земля»: зум карты колесом мыши — землю города можно
 	# приближать и отдалять (границы — data/city.json → zoom)
@@ -201,25 +205,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					float(wpn.get("range", hero.p["attack_range"])),
 					float(wpn.get("arc", hero.p["attack_arc"])))
 			if not kill.is_empty():
-				# еда (мясо/рыба) сразу в общий пул города — охота кормит город
-				# (замечание приёмки этапа 2: герой не мог добыть еду);
-				# остальное (шкура, перо) — в рюкзак
-				var parts := PackedStringArray()
-				var food_got := 0
-				for d: Dictionary in kill["drops"]:
-					var iid := String(d["id"])
-					if iid == "meat" or iid == "fish_raw":
-						food_got += int(d["count"])
-					else:
-						Game.add_item(iid, int(d["count"]))
-						parts.append("%s ×%d" % [Loc.t("item." + iid), int(d["count"])])
-				if food_got > 0:
-					sim._add_resource_capped("food", float(food_got))
-					parts.insert(0, "%s ×%d" % [Loc.t("res.food"), food_got])
-				hud.toast(Loc.t("world.hunt_got") % [Loc.t("fauna." + String(kill["kind"])), ", ".join(parts)])
-				sim.chronicle_add("chron.hunt", Loc.t("fauna." + String(kill["kind"])))
-				sim.quest_hunted()   # доска объявлений (M14-K)
-				Game.stat("hunts")
+				_on_animal_killed(kill)
 			# удар героя по кладбищу (M11): выкорчёвывание нечистого места
 			if sim.hero_hit_building(hero.global_position, hero.facing,
 					float(hero.p["attack_range"]), float(hero.p["attack_arc"]), hero.eff_damage()) == "necro_hit":
@@ -283,6 +269,29 @@ func _unhandled_input(event: InputEvent) -> void:
 ## меню ложится поверх, город на паузе. Прежний выход пересоздавал сцену:
 ## полная перевыпечка воды/теней давала «долго думает, текстуры не
 ## прогружены». Закрывает меню само (Esc/«Продолжить») — через флаг.
+## Зверь снят ударом (v3.2.3): еда (мясо/рыба) сразу в общий пул города —
+## охота кормит город (замечание приёмки этапа 2: герой не мог добыть еду);
+## остальное (шкура, перо) — в рюкзак. Надпись «+1 Еда   +1 Шкура» встаёт
+## на месте зверя: с v2.6.4 тостов в городе нет, и охота проходила молча —
+## «убил зайца, ничего не дали».
+func _on_animal_killed(kill: Dictionary) -> void:
+	var food_got := 0
+	for d: Dictionary in kill["drops"]:
+		var iid := String(d["id"])
+		if iid in HUNT_FOOD:
+			food_got += int(d["count"])
+		else:
+			Game.add_item(iid, int(d["count"]))
+	if food_got > 0:
+		sim._add_resource_capped("food", float(food_got))
+	var text := LootText.gain_text(kill["drops"], HUNT_FOOD, "res.food")
+	if text != "":
+		add_child(LootPopup.new((kill.get("pos", Vector2.ZERO) as Vector2) + Vector2(0, -12), text))
+	sim.chronicle_add("chron.hunt", Loc.t("fauna." + String(kill["kind"])))
+	sim.quest_hunted()   # доска объявлений (M14-K)
+	Game.stat("hunts")
+
+
 func _open_menu_overlay() -> void:
 	if _menu_layer != null:
 		return

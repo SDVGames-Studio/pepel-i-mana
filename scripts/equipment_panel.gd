@@ -5,6 +5,7 @@ extends CanvasLayer
 ## Тултипы: редкость (цвет), характеристики, эффект, сравнение «надето vs в руках».
 
 const LOOT_CFG_PATH := "res://data/loot.json"
+const LootText := preload("res://scripts/loot_text.gd")   # v3.2.3: раздел «Добыча» рюкзака
 
 var hero_cb := Callable()          # func() -> герой (зелья применяются к живому)
 var toast_cb := Callable()         # func(msg) — тосты сцены
@@ -204,11 +205,23 @@ func _rebuild() -> void:
 			continue
 		_content.add_child(_stack_row(stack))
 		any = true
-	if not any:
+	# v3.2.3: добыча и материалы — всё, что не снаряжение (мясо, шкура, перо,
+	# рыба, руны, части зверей). Раньше эти стопки в рюкзаке не показывались
+	# вовсе — «убил зайца, ничего не дали»
+	var goods: Array = LootText.stacks(Game.inventory)
+	if not any and goods.is_empty():
 		var empty := Label.new()
 		empty.text = Loc.t("hud.empty")
 		empty.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
 		_content.add_child(empty)
+	if not goods.is_empty():
+		_content.add_child(_spacer(4))
+		_content.add_child(_header(Loc.t("eq.goods")))
+		for stack in goods:
+			var line := Label.new()
+			line.text = LootText.line(stack)
+			line.add_theme_color_override("font_color", Color(0.93, 0.86, 0.68))
+			_content.add_child(line)
 	# крафт — только в городе (сцена передаёт колбэк)
 	if craft_cb.is_valid():
 		_content.add_child(_spacer(8))

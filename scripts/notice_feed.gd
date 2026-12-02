@@ -31,6 +31,7 @@ const LETTER_KINDS := {
 	"region_capital": "region", "region_capital_hold": "region",
 	"region_lost_capital": "region",
 	"caravan_in": "region", "caravan_out": "region", "ally_raid": "region",
+	"loot_deposit": "loot",   # v3.2.3: сдача добычи в пул города (тост в городе молчит с v2.6.4)
 }
 
 const GROUP_COLORS := {
@@ -43,6 +44,7 @@ const GROUP_COLORS := {
 	"people": Color("#5a9a8a"),
 	"world": Color("#8a94a0"),
 	"region": Color("#b09a5a"),
+	"loot": Color("#a8865a"),
 }
 
 var _box: VBoxContainer = null

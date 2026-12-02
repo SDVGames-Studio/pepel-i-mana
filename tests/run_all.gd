@@ -316,6 +316,11 @@ const BLOCKS := [
 	["res://tests/test_fauna.gd", [
 		"_test_fauna_looks",
 		"_test_fauna_loot",
+		"_test_loot_visible",
+	]],
+	["res://tests/test_calls.gd", [
+		"_test_game_calls",
+		"_test_watchdog",
 	]],
 ]
 

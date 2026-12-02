@@ -3,9 +3,15 @@ extends "res://tests/test_base.gd"
 ## один образ на другой — лиса/заяц, волк/ворона»). Стражи: кадры только своего
 ## вида и одной нарезки, охота на каждый вид даёт добычу, добыча без count
 ## не роняет игру, на карте мира бежит только тот, кто движется.
+## v3.2.3 (заказчик 02.12: «убил зайца и ничего не дали»): добыча ВИДНА —
+## надпись у места добычи в городе, раздел «Добыча» в рюкзаке, письмо о сдаче
+## в пул (тосты в городе молчат с v2.6.4).
 
 const FaunaScript := preload("res://scripts/world_fauna.gd")
 const AssetsScript := preload("res://scripts/assets.gd")
+const LootText := preload("res://scripts/loot_text.gd")
+const LootPopup := preload("res://scripts/loot_popup.gd")
+const NoticeFeed := preload("res://scripts/notice_feed.gd")
 
 
 func _test_fauna_looks() -> void:
@@ -136,3 +142,101 @@ func _test_fauna_loot() -> void:
 			city_bad.append(kind)
 	_check(city_bad.is_empty(), "v3.2.2: в городе удар по зверю даёт добычу и снимает зверя%s" % (
 		"" if city_bad.is_empty() else " — не сработало: " + ", ".join(city_bad)))
+
+
+## Сцена города БЕЗ _ready (не в дереве): методы охоты и сдачи добычи работают
+## на подставной симуляции — без потоков-стражей и лишнего глобального состояния.
+func _city_offscreen() -> Variant:
+	var city: Variant = (load("res://scenes/city.tscn") as PackedScene).instantiate()
+	city.sim = _make_sim()
+	city.hud = load(String(city.HUD_SCRIPT)).new()   # toast() молчит — как в игре
+	return city
+
+
+## Все тексты Label под узлом — одной строкой (чтобы прочитать письмо).
+func _labels_text(node: Node) -> String:
+	var out: Array = []
+	var stack: Array = [node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Label:
+			out.append(String((n as Label).text))
+		stack.append_array(n.get_children())
+	return " | ".join(out)
+
+
+func _test_loot_visible() -> void:
+	print("[v3.2.3: добыча видна]")
+	# в тестовом раннере автозагрузка Loc ещё не загрузила строки — сравнивать
+	# будем с настоящими словами («Еда»), а не с ключами
+	var loc: Variant = tree.root.get_node_or_null("Loc")
+	if loc != null and (loc._strings as Dictionary).is_empty():
+		loc.load_locale(String(loc.LOCALE))
+	# а) тексты добычи
+	var food := Loc.t("res.food")
+	var food_ids := ["meat", "fish_raw"]
+	_check(food != "res.food", "v3.2.3: локализация в тесте загружена («%s»)" % food)
+	_check(LootText.gain_text([{"id": "meat", "count": 1}], food_ids, "res.food") == "+1 " + food,
+			"v3.2.3: заяц → надпись «+1 %s»" % food)
+	_check(LootText.gain_text([{"id": "meat", "count": 2}, {"id": "hide", "count": 1}], food_ids, "res.food")
+			== "+2 %s   +1 %s" % [food, Loc.t("item.hide")], "v3.2.3: олень → «+2 еда, +1 шкура»")
+	_check(LootText.name_of("meat") == Loc.t("item.meat") and LootText.goes_to_pool("meat")
+			and not LootText.goes_to_pool("hide"), "v3.2.3: мясо уйдёт в пул города, шкура — нет")
+	var line_meat := LootText.line({"id": "meat", "count": 2})
+	_check(line_meat.begins_with("%s ×2" % Loc.t("item.meat")) and line_meat.ends_with(Loc.t("eq.to_pool")),
+			"v3.2.3: строка рюкзака — %s" % line_meat)
+	# б) город: удар по зайцу — еда города +1 и надпись на месте зверя
+	var city: Variant = _city_offscreen()
+	var sim: Object = city.sim
+	var p: Vector2 = sim.map.tile_center_px(sim.map.spawn_tile)
+	sim.animals.append({"id": 9101, "kind": "hare", "pos": p + Vector2(12, 0),
+			"target": Vector2i(-1, -1), "path": PackedVector2Array(), "idle": 0.0})
+	var food_before := float(sim.res.get("food", 0.0))
+	var kill: Dictionary = sim.hero_hit_animal(p, Vector2.RIGHT, 40.0, 90.0)
+	_check(kill.has("pos") and (kill["pos"] as Vector2).distance_to(p + Vector2(12, 0)) < 0.01,
+			"v3.2.3: удар по зверю возвращает место зверя")
+	city._on_animal_killed(kill)
+	var popped := ""
+	for ch in city.get_children():
+		if ch.get_script() == LootPopup:
+			popped = String(ch.get("text"))
+	_check(absf(float(sim.res.get("food", 0.0)) - food_before - 1.0) < 1e-6,
+			"v3.2.3: заяц в городе — еда города +1 (было %.0f, стало %.0f)" % [
+					food_before, float(sim.res.get("food", 0.0))])
+	_check(popped == "+1 " + food, "v3.2.3: на месте зверя — надпись «+1 %s» (%s)" % [food, popped])
+	# в) рюкзак (клавиша I): добыча показана отдельным разделом
+	var saved_inv: Array = Game.inventory.duplicate()
+	Game.inventory.clear()
+	Game.add_item("meat", 2)
+	Game.add_item("hide", 1)
+	var line_hide := LootText.line({"id": "hide", "count": 1})
+	var panel: Variant = load("res://scripts/equipment_panel.gd").new()
+	tree.root.add_child(panel)
+	panel._ready()   # дерево в раннере ещё не «готово» — _ready вызываем сами
+	panel.toggle()
+	var texts: Array = []
+	for ch in panel._content.get_children():
+		if ch is Label:
+			texts.append(String(ch.text))
+	tree.root.remove_child(panel)
+	panel.free()
+	_check(texts.has(Loc.t("eq.goods")), "v3.2.3: в рюкзаке есть раздел «%s»" % Loc.t("eq.goods"))
+	_check(texts.has(line_meat) and texts.has(line_hide), "v3.2.3: рюкзак перечисляет мясо и шкуру")
+	# г) сдача добычи в пул города — письмо в правую панель
+	var feed: Variant = NoticeFeed.new()
+	tree.root.add_child(feed)
+	feed._ready()   # как у панели выше: _ready вручную
+	city._notices = feed
+	city._deposit_loot()
+	var letter := _labels_text(feed._box)
+	tree.root.remove_child(feed)
+	feed.free()
+	_check(letter.contains("%s ×2" % food) and bool(NoticeFeed.is_letter("loot_deposit")),
+			"v3.2.3: сдача добычи приходит письмом — %s" % letter)
+	_check(not String(Loc.t("letter.loot")).is_empty() and String(NoticeFeed.group_of("loot_deposit")) == "loot",
+			"v3.2.3: у письма о добыче есть заголовок")
+	_check(Game.inventory.size() == 1 and String(Game.inventory[0]["id"]) == "hide",
+			"v3.2.3: мясо ушло в пул, шкура осталась в рюкзаке")
+	city.hud.free()
+	city.free()
+	Game.inventory = saved_inv

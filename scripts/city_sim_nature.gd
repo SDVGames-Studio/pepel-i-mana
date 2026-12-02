@@ -504,6 +504,7 @@ func _nearest_prey_animal(wolf: Dictionary) -> Dictionary:
 
 ## Охота героя в городе (замечание 2026-10-20): удар ЛКМ снимает зверя в
 ## дуге; дроп — по data/fauna.json, стандартные предметы. {} — промах.
+## v3.2.3: возвращает и pos зверя — туда выводится надпись добычи.
 func hero_hit_animal(origin_px: Vector2, facing: Vector2, range_px: float, arc_deg: float) -> Dictionary:
 	var best: Dictionary = {}
 	var best_d := range_px + 8.0
@@ -519,6 +520,7 @@ func hero_hit_animal(origin_px: Vector2, facing: Vector2, range_px: float, arc_d
 	if best.is_empty():
 		return {}
 	var kind := String(best.get("kind", "deer"))
+	var at: Vector2 = best["pos"]
 	var drops: Array = []
 	var fcfg: Variant = _read_json_file("res://data/fauna.json")
 	if fcfg is Dictionary:
@@ -527,7 +529,7 @@ func hero_hit_animal(origin_px: Vector2, facing: Vector2, range_px: float, arc_d
 				continue
 			drops = FaunaScript.roll_drops(s.get("drop", []), _event_rng)   # v3.2.2: общая с миром и данжем
 	animals.erase(best)
-	return {"kind": kind, "drops": drops}
+	return {"kind": kind, "drops": drops, "pos": at}
 
 
 func _nearest_animal(from_px: Vector2, radius_px: float) -> Dictionary:
