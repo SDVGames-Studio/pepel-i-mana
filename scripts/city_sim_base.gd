@@ -962,6 +962,12 @@ func _static_full_rebake() -> void:
 	static_dirty = true
 	map.set_meta(&"static_full_rebake", true)
 
+func _try_haul_stone(r: Dictionary, dt: float) -> bool:
+	return false   # v3.2.5: прохожий уносит кучку камня — как бревно
+
+func _stone_haul_work(r: Dictionary, dt: float) -> bool:
+	return false
+
 
 ## v2.5: домовые фонари — окно 21:00-24:00 (0..1, разгор с 20:30).
 ## Часы суток: f=0 — 06:00 утра; полночь — гаснут, «люди спят».

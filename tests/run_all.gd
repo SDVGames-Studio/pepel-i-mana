@@ -325,11 +325,22 @@ const BLOCKS := [
 	["res://tests/test_letters.gd", [
 		"_test_letters",
 	]],
+	["res://tests/test_combat_city.gd", [
+		"_test_hero_city_hit",
+	]],
+	["res://tests/test_farms.gd", [
+		"_test_farm_place",
+	]],
+	["res://tests/test_stone_piles.gd", [
+		"_test_stone_piles",
+	]],
 ]
 
 
 func _initialize() -> void:
 	OS.set_environment("PEPEL_TEST_MAPS", "1")   # v1.43: малые карты в CI
+	# v3.2.5: сейв автотестов — отдельный файл (иначе набор стирает сейв игрока)
+	OS.set_environment("PEPEL_TEST_SAVE", "user://saves/_autotest_save.json")
 	var total := 0
 	var oks := 0
 	var mods := {}

@@ -541,7 +541,10 @@ func _draw_ghost() -> void:
 	var tile: Vector2i = map.tile_of_px(get_global_mouse_position())
 	if not map.in_bounds(tile):
 		return
-	var ok: bool = sim.is_buildable_rect(build_mode, tile) and sim.can_afford(_cost_of(build_mode))
+	# v3.2.5: призрак честный — красный и там, где клик отклонят правила места
+	# и зазоры (прежде был зелёным, отказ показывал только тост после клика)
+	var ok: bool = sim.is_buildable_rect(build_mode, tile) and sim.can_afford(_cost_of(build_mode)) \
+			and sim.placement_block(build_mode, tile) == "" and sim.placement_gap_ok(build_mode, tile)
 	var col := Color(0.5, 1.0, 0.5, 0.4) if ok else Color(1.0, 0.3, 0.3, 0.4)
 	# призрак всего прямоугольника здания (2×2; стены/ворота/мост — 1×1)
 	var w := float(sim.bld_w_of_type(build_mode))

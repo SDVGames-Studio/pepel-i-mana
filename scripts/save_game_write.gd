@@ -3,11 +3,11 @@
 extends "res://scripts/save_game_base.gd"
 
 static func has_save() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+	return FileAccess.file_exists(save_path())
 
 
 static func clear_save() -> void:
-	DirAccess.remove_absolute(SAVE_PATH)
+	DirAccess.remove_absolute(save_path())
 
 
 ## Сохранить игру. hero_tile — где герой сейчас (сцена знает точнее всего),
@@ -59,10 +59,10 @@ static func _npc_block(game) -> Dictionary:
 ## сотен КБ на диск в кадре). Пишет во временный файл и переименовывает —
 ## читатель не увидит полуфайл. Возвращает "" или ключ ошибки.
 static func write_snapshot(data: Dictionary) -> String:
-	if DirAccess.make_dir_recursive_absolute(SAVE_PATH.get_base_dir()) != OK \
-			and not DirAccess.dir_exists_absolute(SAVE_PATH.get_base_dir()):
+	if DirAccess.make_dir_recursive_absolute(save_path().get_base_dir()) != OK \
+			and not DirAccess.dir_exists_absolute(save_path().get_base_dir()):
 		return "save.write_failed"
-	var tmp := SAVE_PATH + ".tmp"
+	var tmp := save_path() + ".tmp"
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return "save.write_failed"
@@ -72,9 +72,9 @@ static func write_snapshot(data: Dictionary) -> String:
 		DirAccess.remove_absolute(tmp)
 		return "save.write_failed"
 	# атомарная подмена: сначала переименование поверх, потом запасной путь
-	if DirAccess.rename_absolute(tmp, SAVE_PATH) != OK:
-		DirAccess.remove_absolute(SAVE_PATH)
-		if DirAccess.rename_absolute(tmp, SAVE_PATH) != OK:
+	if DirAccess.rename_absolute(tmp, save_path()) != OK:
+		DirAccess.remove_absolute(save_path())
+		if DirAccess.rename_absolute(tmp, save_path()) != OK:
 			return "save.write_failed"
 	return ""
 
@@ -136,6 +136,7 @@ static func _city_block(sim, include_map := true) -> Dictionary:
 			"tree_size": _tile_vals(m.tree_size),
 			"tree_growth": _tile_vals(m.tree_growth),
 			"logs": _tile_vals(m.logs),
+			"stone_piles": _tile_vals(m.stone_piles),   # v3.2.5: кучки камня на земле
 			"bridges": _tile_keys(m.bridges),
 			"fords": _tile_keys(m.fords),
 			"height": _tile_vals(m.height),
@@ -216,6 +217,7 @@ static func _city_sim_block(sim) -> Dictionary:
 		"raid_siege": bool(sim.raid_siege),
 		"raid_count": int(sim.raid_count),
 		"razed_this_raid": int(sim.razed_this_raid),
+		"mine_hint_done": bool(sim.mine_hint_done),   # v3.2.5
 		"storm_state": String(sim.storm_state),
 		"storm_left": float(sim.storm_left),
 		"_spell_ready": sim._spell_ready,

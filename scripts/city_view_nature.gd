@@ -51,6 +51,9 @@ func _draw_world_sorted() -> void:
 	# поваленные брёвна (v1.21.2): герой валит — лесопилка унесёт и распилит
 	for tile: Vector2i in map.logs.keys():
 		dyn.append([float(tile.y) * ts + ts * 0.78 - _static_lift(tile), "log", tile])
+	# кучки камня на земле (v3.2.5): расколотая героем скала — унесут жители
+	for tile: Vector2i in map.stone_piles.keys():
+		dyn.append([float(tile.y) * ts + ts * 0.8 - _static_lift(tile), "stone_pile", tile])
 	# останки павших врагов (v1.23): лежат, пока кто-то не снесёт на кладбище
 	for c in sim.corpses:
 		var ct: Vector2i = c["tile"]
@@ -133,6 +136,8 @@ func _draw_world_sorted() -> void:
 				_draw_stump(e[6], ts, _hash(e[2].x, e[2].y, STUMP_PALS.size()))
 			"log":
 				_draw_log_at(e[2])
+			"stone_pile":
+				_draw_stone_pile(e[2])
 			"corpse":
 				_draw_corpse(e[2])
 			"bld":
@@ -275,6 +280,30 @@ func _draw_log_at(tile: Vector2i) -> void:
 	draw_circle(Vector2(c.x + w * 0.5, c.y), 5.0, col.lightened(0.15))
 	draw_line(Vector2(c.x - w * 0.5 + 2.0, c.y), Vector2(c.x + w * 0.5 - 2.0, c.y),
 			col.darkened(0.25), 1.5)
+
+
+## Кучка камня на земле (v3.2.5): расколотая героем скала. Крупнее куч у
+## зданий и с числом — видно, что здесь лежит добыча. Уносят жители, как
+## брёвна: прохожий рядом, носильщик — за любой кучкой.
+func _draw_stone_pile(tile: Vector2i) -> void:
+	var ts := float(map.ts)
+	var total := float((map.stone_piles[tile] as Dictionary).get("stone", 0.0))
+	if total < 0.5:
+		return
+	var c: Vector2 = map.tile_center_px(tile) + Vector2(0, ts * 0.08)
+	c.y -= _static_lift(tile)   # v1.36.1: плоскость плато
+	var size := ts * (0.6 + 0.08 * minf(4.0, total / 10.0))
+	_draw_shadow(c + Vector2(0, ts * 0.3), size * 0.46)
+	# та же картинка и тон, что у кушей камня у зданий и на складе
+	var tint: Color = _pile_colors.get("stone", Color(0.8, 0.8, 0.8)).lightened(0.25)
+	Assets.draw_ref(self, String(PILE_SPRITES.get("stone", "k:73")), c, size, false, tint)
+	var label := str(int(round(total)))
+	var f: Font = ThemeDB.fallback_font
+	var w := f.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+	draw_string_outline(f, c + Vector2(-w * 0.5 + 1.0, ts * 0.46 + 1.0), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 3, Color(0.12, 0.1, 0.08, 0.9))
+	draw_string(f, c + Vector2(-w * 0.5, ts * 0.46), label,
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("#f4e9cf"))
 
 
 ## Пень: срез с годовыми кольцами и кора в палитре своего дерева.

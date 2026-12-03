@@ -362,24 +362,27 @@ func hero_chop(px: Vector2) -> String:
 	return "fell"
 
 
-## Удар киркой: герою — только строительный камень (железо и кристаллы
-## добывают каменоломня и шахта, v1.21). Выработанный тайл не исчезает:
-## под ним жила (шанс) или пустая порода — место под шахту.
-## "" — рядом нет скалы, "hit" — удар засчитан, "ore"/"stone" — тайл выработан.
+## Удар киркой: квадрат скалы колется за hero_work.mine_hits ударов; расколотый
+## квадрат роняет рядом кучку строительного камня (v3.2.5, заказчик: «при добыче
+## камня так же появлялись кучки, наверное 25 камня, и один квадрат скалы
+## ломается»; «камень, как и дрова, персонаж не подбирает») — кучку уносят
+## жители, как брёвна: прохожий рядом, носильщик — за любой.
+## Железо и кристаллы добывают каменоломня и шахта (v1.21). Расколотый квадрат
+## не исчезает: под ним жила (шанс) или пустая порода — место под шахту.
+## "" — рядом нет скалы, "hit" — удар засчитан, "ore"/"stone" — квадрат расколот.
 func hero_mine(px: Vector2) -> String:
 	var rock: Dictionary = hero_rock_near(px)
 	if rock.is_empty():
 		return ""
 	var mcfg: Dictionary = cfg.get("mountain", {})
 	var tile: Vector2i = rock["tile"]
-	_add_resource_capped("stone", float(_hero_work_cfg().get("stone_per_hit", 2)))
 	var max_hp := _rock_max_hp(tile)
-	var hp := float(map.rock_hp.get(tile, max_hp)) \
-			- max_hp / float(maxi(1, int(_hero_work_cfg().get("mine_hits", 4))))
+	var per_hit := max_hp / float(maxi(1, int(_hero_work_cfg().get("mine_hits", 4))))
+	var hp := float(map.rock_hp.get(tile, max_hp)) - per_hit
 	if hp > 0.0:
 		map.rock_hp[tile] = hp
 		return "hit"
-	# тайл выработан: жила или пустая порода (v1.21 — травы больше нет)
+	# квадрат расколот: жила или пустая порода (v1.21 — травы больше нет)
 	var kind := int(map.grid[tile.y][tile.x])
 	var roll := _event_rng.randf()
 	map.rock_hp.erase(tile)
@@ -388,16 +391,75 @@ func hero_mine(px: Vector2) -> String:
 		map.grid[tile.y][tile.x] = map.TILE_ORE
 		map.refresh_tile_solid(tile)
 		map.rock_hp[tile] = _rock_max_hp(tile)
-		events.append({"type": "ore_revealed"})
+		events.append(_rock_broken_ev("ore_revealed", tile, px))
 		_chron("chron.ore_revealed")
 		return "ore"
-	_add_resource_capped("stone", float(mcfg.get("bonus_stone", 6)))
 	map.grid[tile.y][tile.x] = map.TILE_DEADROCK
 	map.rock_hp[tile] = float(mcfg.get("deadrock_hp", 60.0))
 	map.refresh_tile_solid(tile)
-	events.append({"type": "rock_gone"})
+	events.append(_rock_broken_ev("rock_gone", tile, px))
 	_chron("chron.rock_gone")
 	return "stone"
+
+
+var mine_hint_done := false   # письмо «кучка и шахта» уже было (v3.2.5, в сейве)
+
+
+## v3.2.5: событие раскола квадрата + кучка камня (камень сразу в закрома, если
+## рядом со скалой нет свободной клетки). «first» — первый раскол за игру:
+## город объяснит письмом, как подобрать кучку и что ставится на серой породе.
+func _rock_broken_ev(kind: String, tile: Vector2i, px: Vector2) -> Dictionary:
+	var spot: Vector2i = _drop_stone_pile(tile, px)
+	var first := not mine_hint_done
+	mine_hint_done = true
+	return {"type": kind, "hero": true, "pile": spot, "first": first,
+			"n": int(float(_hero_work_cfg().get("pile_stone", 25.0)))}
+
+
+## v3.2.5: кучка камня (hero_work.pile_stone) на свободную клетку рядом с
+## расколотым квадратом скалы: не под героем (пусть её видно) и ближе к герою;
+## рядом уже лежит кучка — камень сверху. Дорога, грядки и клетка под героем —
+## только если другого места нет. (-1,-1) — места нет (камень тогда в закрома).
+func _drop_stone_pile(rock: Vector2i, from_px: Vector2) -> Vector2i:
+	var here: Vector2i = map.tile_of_px(from_px)
+	var stack := Vector2i(-1, -1)
+	var plain := Vector2i(-1, -1)
+	var plain_d := 0.0
+	var spare := Vector2i(-1, -1)
+	var spare_d := 0.0
+	for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+			Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+		var t: Vector2i = rock + d
+		if not map.in_bounds(t) or not map.is_walkable(t) or not building_at(t).is_empty():
+			continue
+		if map.logs.has(t) or map.saplings.has(t) or map.stumps.has(t):
+			continue
+		if map.stone_piles.has(t):
+			if stack == Vector2i(-1, -1):
+				stack = t
+			continue
+		var dd: float = map.tile_center_px(t).distance_to(from_px)
+		if t == here or map.has_road(t) or _tile_in_zone(t):
+			if spare == Vector2i(-1, -1) or dd < spare_d:
+				spare = t
+				spare_d = dd
+			continue
+		if plain == Vector2i(-1, -1) or dd < plain_d:
+			plain = t
+			plain_d = dd
+	var spot: Vector2i = stack
+	if spot == Vector2i(-1, -1):
+		spot = plain
+	if spot == Vector2i(-1, -1):
+		spot = spare
+	var amount := float(_hero_work_cfg().get("pile_stone", 25.0))
+	if spot == Vector2i(-1, -1):
+		_add_resource_capped("stone", amount)
+		return spot
+	var pd: Dictionary = map.stone_piles.get(spot, {})
+	pd["stone"] = float(pd.get("stone", 0.0)) + amount
+	map.stone_piles[spot] = pd
+	return spot
 
 
 ## Удар молотком у стройки: работа идёт в прогресс, достройка — общая

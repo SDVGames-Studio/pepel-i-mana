@@ -60,6 +60,8 @@ var tree_size := {}             # Vector2i -> int (TREE_SMALL/MEDIUM/LARGE): р�
 var tree_growth := {}           # Vector2i -> float: дни роста дерева до следующего размера (v1.21)
 var logs := {}                  # Vector2i -> {size: int}: поваленные брёвна на земле (v1.21.2) —
                                 # герой валит, лесопилка подбирает и пилит
+var stone_piles := {}           # Vector2i -> {stone: float}: кучки камня на земле (v3.2.5) —
+                                # расколотая героем скала; уносят жители, как брёвна (герой не подбирает)
 var bridges := {}               # Vector2i -> true: мосты через воду (M14-I)
 var fords := {}                 # Vector2i -> true: мелководье-брод (v1.31)
 var river_origin := {}          # Vector2i -> true: тайлы, нарисованные РЕКОЙ (v1.31.2)

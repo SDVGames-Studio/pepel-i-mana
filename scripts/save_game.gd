@@ -4,7 +4,7 @@
 extends "res://scripts/save_game_write.gd"
 
 static func load_game(game) -> String:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var f := FileAccess.open(save_path(), FileAccess.READ)
 	if f == null:
 		return "save.no_save"
 	var text := f.get_as_text()
@@ -314,6 +314,7 @@ static func _build_city(cd: Variant, seed_value := 0, hydro := {}):
 	sim.raid_siege = bool(sd.get("raid_siege", false))
 	sim.raid_count = int(sd.get("raid_count", 0))
 	sim.razed_this_raid = int(sd.get("razed_this_raid", 0))
+	sim.mine_hint_done = bool(sd.get("mine_hint_done", false))   # v3.2.5
 	sim.storm_state = String(sd.get("storm_state", ""))
 	sim.storm_left = float(sd.get("storm_left", 0.0))
 	sim._spell_ready = {}
@@ -491,6 +492,9 @@ static func _apply_city_map(map, md: Variant, cfg: Dictionary) -> String:
 	map.logs = {}   # поваленные брёвна (v1.21.2)
 	for e in md.get("logs", []):
 		map.logs[Vector2i(int(e[0]), int(e[1]))] = {"size": int(e[2].get("size", 1))}
+	map.stone_piles = {}   # кучки камня на земле (v3.2.5)
+	for e in md.get("stone_piles", []):
+		map.stone_piles[Vector2i(int(e[0]), int(e[1]))] = {"stone": float(e[2].get("stone", 0.0))}
 	# миграция старых сейвов (v1.21): лес без размеров — назначаем по хэшу тайла
 	if map.tree_size.is_empty():
 		for y in map.h:

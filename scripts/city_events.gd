@@ -15,6 +15,11 @@ func _update_hover() -> void:
 		hud.set_hover_info(res_tt, get_viewport().get_mouse_position())
 		return
 	var tile: Vector2i = map.tile_of_px(get_global_mouse_position())
+	if map.stone_piles.has(tile):   # v3.2.5: кучка камня на земле
+		hud.set_hover_info(Loc.t("city.hover_stone_pile") % int(round(float(
+				(map.stone_piles[tile] as Dictionary).get("stone", 0.0)))),
+				get_viewport().get_mouse_position())
+		return
 	var b: Dictionary = sim.building_at(tile)
 	if b.is_empty():
 		var zone_text := _zone_hover_text(sim.zone_at(tile))
@@ -24,6 +29,23 @@ func _update_hover() -> void:
 		hud.set_hover_info(zone_text, get_viewport().get_mouse_position())
 		return
 	hud.set_hover_info(_hover_text(b), get_viewport().get_mouse_position())
+
+
+## v3.2.5: расколотая героем скала — кучка камня на земле. Надпись у кучки
+## (тост в городе молчит с v2.6.4) и один раз за игру — письмо: кто уносит
+## кучку и что на серой породе ставится шахта.
+func _rock_broken_fx(ev: Dictionary) -> void:
+	var spot: Vector2i = ev.get("pile", Vector2i(-1, -1))
+	var n := int(ev.get("n", 0))
+	var popup: GDScript = load("res://scripts/loot_popup.gd")
+	if spot == Vector2i(-1, -1):
+		# рядом со скалой нет свободной клетки — камень сразу в закрома
+		add_child(popup.new(hero.position + Vector2(0, -30), Loc.t("city.pile_in_pool") % n))
+	else:
+		add_child(popup.new(map.tile_center_px(spot) + Vector2(0, -14),
+				Loc.t("city.pile_dropped") % n))
+	if bool(ev.get("first", false)):
+		_letter("rock_leveled", Loc.t("city.rock_leveled_letter"))
 
 
 ## Тултип кружка жителя у мыши: имя + профессия + мысль (куда идёт, что делает).
@@ -65,7 +87,13 @@ func _zone_hover_text(z: Dictionary) -> String:
 		var crop := Loc.t(String(sim.crop_def(String(z.get("crop", "turnip"))).get("loc", "")))
 		if int(st["ripe"]) > 0:
 			return Loc.t("city.hover_field_ripe") % [name, crop, int(st["ripe"]), int(st["filled"])]
-		return Loc.t("city.hover_field") % [name, crop, int(st["sown"]), int(st["filled"])]
+		var txt: String = Loc.t("city.hover_field") % [name, crop, int(st["sown"]), int(st["filled"])]
+		# v3.2.5 (заказчик: «её нижнее поле не сеется»): вспахано, а семян нет —
+		# говорить об этом прямо в подсказке, а не молчать
+		if int(st["sown"]) < int(st["filled"]) \
+				and float(sim.res.get("seeds", 0.0)) < float(sim.cfg.get("farming", {}).get("seed_sow", 1)):
+			txt += Loc.t("city.hover_field_no_seeds")
+		return txt
 	if type_id == "pasture":
 		var cap: int = sim.pasture_capacity(z)
 		return Loc.t("city.hover_pasture") % [name, sim._livestock_in(int(z["id"])), maxf(cap, 1)]
@@ -248,6 +276,10 @@ func _process_events() -> void:
 				hud.toast(Loc.t("magic.wild_gift"))
 			"refugee":
 				_letter("refugee", Loc.t("city.refugee_came") % String(ev["name"]), ev.get("px"))
+			"farm_no_seeds":
+				# v3.2.5: грядки вспаханы, а сеять нечем — письмом (тост в городе молчит)
+				_letter("farm_no_seeds", Loc.t("city.farm_no_seeds_letter")
+						% [int(ev.get("bare", 0)), int(ev.get("seeds", 0))])
 			"birth":
 				hud.toast(Loc.t("city.birth_toast") % String(ev["name"]))
 			"grown":
@@ -517,12 +549,18 @@ func _process_events() -> void:
 			"spirit_hit":
 				hud.toast(Loc.t("city.spirit_hit_toast") % String(ev["name"]))
 			"ore_revealed":
-				hud.toast(Loc.t("city.ore_toast"))
+				if bool(ev.get("hero", false)):
+					_rock_broken_fx(ev)   # v3.2.5: кучка камня у расколотой героем скалы
+				else:
+					hud.toast(Loc.t("city.ore_toast"))
 				_rebuild_collision()
 			"gem_found":
 				hud.toast(Loc.t("city.gem_toast"))
 			"rock_gone":
-				hud.toast(Loc.t("city.rock_gone_toast"))
+				if bool(ev.get("hero", false)):
+					_rock_broken_fx(ev)   # v3.2.5
+				else:
+					hud.toast(Loc.t("city.rock_gone_toast"))
 				_rebuild_collision()
 			"necro_revealed":
 				if String(ev.get("name", "")) != "":

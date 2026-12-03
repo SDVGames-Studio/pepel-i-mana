@@ -20,6 +20,7 @@ func generate(seed_value: int, params: Dictionary, hydro := {}) -> void:
 	tree_size = {}
 	tree_growth = {}
 	logs = {}
+	stone_piles = {}
 	bridges = {}
 	fords = {}
 	river_origin = {}

@@ -690,14 +690,14 @@ func _test_m14_save() -> void:
 			"день вырос и сохранился (%d)" % g3.city_sim.day_number())
 
 	# битый сейв: мусор вместо JSON
-	var f := FileAccess.open(SG.SAVE_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(SG.save_path(), FileAccess.WRITE)
 	f.store_string("не JSON вовсе")
 	f.close()
 	var g4 := FakeGame.new()
 	g4.skills = load("res://scripts/skills.gd").new()
 	_check(SG.load_game(g4) == "save.load_failed", "битый файл отклонён")
 	# чужая версия формата
-	var fd := FileAccess.open(SG.SAVE_PATH, FileAccess.WRITE)
+	var fd := FileAccess.open(SG.save_path(), FileAccess.WRITE)
 	fd.store_string('{"v": 999, "city": {}, "world": {}, "game": {}}')
 	fd.close()
 	_check(SG.load_game(g4) == "save.bad_version", "чужая версия формата отклонена")

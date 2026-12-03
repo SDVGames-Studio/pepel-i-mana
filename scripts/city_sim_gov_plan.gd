@@ -372,6 +372,17 @@ func _find_autobuild_tile(type_id: String) -> Vector2i:
 		var rock_t := _find_gather_tile(type_id, [map.TILE_ROCK, map.TILE_ORE], false)
 		if not rock_t == Vector2i(-1, -1):
 			return rock_t
+	if type_id == "farm":
+		# v3.2.5: ферма — по максимальному выхлопу (свободная земля под грядки)
+		# и не впритык к чужим полям. Сканирующий код v3.0 для фермы ниоткуда не
+		# звался — ферма шла «в район» к прежней ферме. Без семян на новое поле
+		# самострой ферму не закладывает (заказчик 02.12: «поле не сеется»)
+		if _seeds_short_for_new_farm():
+			_warn_no_seeds(bare_field_cells())
+			return Vector2i(-1, -1)
+		var farm_t := _find_farm_tile()
+		if farm_t != Vector2i(-1, -1):
+			return farm_t
 	if type_id == "sawmill":
 		# v1.21: правило «только у леса» снято (заказчик: ставится где угодно),
 		# но САМОСТРОЙ ищет место с деревьями в радиусе сбора — иначе лесоруб
@@ -526,6 +537,94 @@ func _gather_scan_entry(type_id: String, kinds: Array, on_resource: bool,
 	return c
 
 
+## Все клетки зон одним словарём (быстрая проверка «в зоне?»).
+func _zone_cell_set() -> Dictionary:
+	var zset := {}
+	for z in zones:
+		for cz in (z["cells"] as Array):
+			zset[cz] = true
+	return zset
+
+
+## v3.2.5: хватит ли семян на поле НОВОЙ фермы. Посев тратит семя, урожай
+## возвращает его в ту же грядку — сам собой запас не растёт (старт — 16).
+## Свободных семян должно хватить на все клетки уже существующих полей и ещё
+## на farming.min_farmland грядок новой. Без этого староста строил ферму,
+## которая стояла пустой (сейв заказчика 02.12: две фермы, 43 вспаханные
+## грядки, семян 0, у второй засеяно 0 из 26).
+func _seeds_short_for_new_farm() -> bool:
+	var need := int(cfg.get("farming", {}).get("min_farmland", 8))
+	for z in zones:
+		if String(z.get("type", "")) == "field":
+			need += (z["cells"] as Array).size()
+	return float(res.get("seeds", 0.0)) < float(need)
+
+
+## v3.2.5: площадка под ферму для самостроя (заказчик: «ферма не строится
+## впритык к полю другой фермы»; v3.0: «по максимальному выхлопу»). В квадрате
+## farming.farm_search_radius вокруг центра: свободная земля под грядки
+## вокруг площадки считается через прямоугольные суммы (проба та же, что в
+## _free_farmland: трава, без здания, без зоны) — счёт каждой площадки за O(1).
+## Выигрывает максимум, при равном — ближе к центру; дорогие проверки
+## размещения — только у кандидата, перебивающего текущий лучший (поэтому
+## клетка, где строить нельзя, лучшей не станет). (-1,-1) — места нет.
+func _find_farm_tile() -> Vector2i:
+	var w := bld_w_of_type("farm")
+	var fcfg: Dictionary = cfg.get("farming", {})
+	var cap := int(fcfg.get("farm_search_radius", 24))
+	var r := int(fcfg.get("field_radius", 2))
+	var min_f := int(fcfg.get("min_farmland", 8))
+	var zset := _zone_cell_set()
+	var c: Vector2i = map.spawn_tile
+	var x0 := maxi(c.x - cap - r, 0)
+	var y0 := maxi(c.y - cap - r, 0)
+	var x1 := mini(c.x + cap + w + r, map.w)
+	var y1 := mini(c.y + cap + w + r, map.h)
+	var cols := x1 - x0 + 1
+	var sums: Array = []   # sums[y - y0 + 1][x - x0 + 1] — свободные клетки прямоугольника
+	var prev := PackedInt32Array()
+	prev.resize(cols)
+	sums.append(prev)
+	for y in range(y0, y1):
+		var cur := PackedInt32Array()
+		cur.resize(cols)
+		var row: Array = map.grid[y]
+		for x in range(x0, x1):
+			var n := 0
+			if row[x] == map.TILE_GRASS and building_at(Vector2i(x, y)).is_empty() \
+					and not zset.has(Vector2i(x, y)):
+				n = 1
+			var i := x - x0 + 1
+			cur[i] = cur[i - 1] + prev[i] - prev[i - 1] + n
+		sums.append(cur)
+		prev = cur
+	var best := Vector2i(-1, -1)
+	var best_sc := -1
+	var best_ring := 0
+	for ty in range(c.y - cap, c.y + cap + 1):
+		for tx in range(c.x - cap, c.x + cap + 1):
+			if tx < 0 or ty < 0 or tx + w > map.w or ty + w > map.h:
+				continue
+			# кольцо земли обрезается краем карты — как и в _free_farmland
+			var a := tx - r - x0
+			var b := mini(tx + w + r - x0, x1 - x0)
+			var e := ty - r - y0
+			var f := mini(ty + w + r - y0, y1 - y0)
+			var sc := int(sums[f][b]) - int(sums[e][b]) - int(sums[f][a]) + int(sums[e][a])
+			if sc < min_f or sc < best_sc:
+				continue
+			var ring := maxi(absi(tx - c.x), absi(ty - c.y))
+			if sc == best_sc and ring >= best_ring:
+				continue
+			var t := Vector2i(tx, ty)
+			if is_buildable_rect("farm", t) and placement_block("farm", t) == "" \
+					and placement_gap_ok("farm", t):
+				best = t
+				best_sc = sc
+				best_ring = ring
+	return best
+
+
 ## v3.0: свободных клеток под грядки вокруг прямоугольника w×w
 ## (годна: трава без дерева, без здания, без зоны).
 func _free_farmland(t: Vector2i, w: int, zset: Dictionary) -> int:
@@ -558,15 +657,6 @@ func _advance_gather_scan(c: Dictionary, budget: int) -> void:
 	var build_gap := int(pcfg.get("build_gap", 1))
 	var wall_gap := int(pcfg.get("wall_house_gap", 3))
 	var house_gap := int(pcfg.get("house_gap", 3))
-	# v3.0.2 (зависание 26.11): скан фермы идёт по всей карте без
-	# дистанционного отсева — клетки зон собираем ОДНИМ словарём на
-	# вызов; иначе каждый кандидат через _tile_in_zone ходил по всем
-	# зонам×клеткам и кадры вставали на секунды
-	var zset := {}
-	if type_id == "farm":
-		for z in zones:
-			for cz in (z["cells"] as Array):
-				zset[cz] = true
 	var processed := 0
 	var y: int = c["y"]
 	while y < map.h and processed < budget:
@@ -580,8 +670,7 @@ func _advance_gather_scan(c: Dictionary, budget: int) -> void:
 			var t := Vector2i(x, y)
 			var col_d: float = maxf(row_d, absf(float(x) - float(map.spawn_tile.x)))
 			x += 1
-			# v3.0: ферма сканирует ВСЁ (счёт по свободной земле, не по дистанции)
-			if col_d >= best_d and type_id != "farm":
+			if col_d >= best_d:
 				continue
 			if on_resource and not (map.grid[t.y][t.x] in kinds):
 				continue
@@ -615,20 +704,6 @@ func _advance_gather_scan(c: Dictionary, budget: int) -> void:
 						ok = false
 						break
 			if not ok:
-				continue
-			# v3.0 (заказчик): ферма — по максимальному выхлопу: вокруг площадки
-			# нужна свободная земля под грядки; минимум и радиус — в city.json
-			# (farming.min_farmland / farming.field_radius)
-			if type_id == "farm":
-				if col_d > float(int(pcfg.get("farm_scan_cap", 48))):
-					continue
-				var sc: int = _free_farmland(t, w, zset)
-				if sc < int(cfg.get("farming", {}).get("min_farmland", 8)):
-					continue
-				if sc > int(c.get("best_sc", -1)) or (sc == int(c.get("best_sc", -1)) and col_d < best_d):
-					c["best_sc"] = sc
-					best = t
-					best_d = col_d
 				continue
 			best = t
 			best_d = col_d

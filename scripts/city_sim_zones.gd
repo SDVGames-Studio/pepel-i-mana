@@ -32,7 +32,7 @@ func _porter_work(r: Dictionary, dt: float) -> void:
 	if target.is_empty():
 		r["state"] = "idle"
 		return
-	if at_bld(r, target):   # подходит к входу здания (2×2 — тайл сплошной)
+	if at_bld(r, target) or _at_ground_pile(r, target):   # вход здания или сама кучка на земле
 		var pile: Dictionary = target.get("pile", {})
 		var key := ""
 		var best := 0.0
@@ -110,7 +110,109 @@ func _biggest_ready_pile(from: Dictionary) -> Dictionary:
 			best_amt = amt
 			best_d = d
 			best = b
+	# v3.2.5: кучки камня на земле (расколотая героем скала) — тот же источник;
+	# опустевшую кучку (носильщик унёс всё) убираем с земли
+	var empty: Array = []
+	for t: Vector2i in map.stone_piles.keys():
+		var p_amt := float((map.stone_piles[t] as Dictionary).get("stone", 0.0))
+		if p_amt < 0.5:
+			empty.append(t)
+			continue
+		if p_amt < chunk:
+			continue
+		var p_d: float = map.tile_center_px(t).distance_to(from["pos"])
+		if p_amt > best_amt + 0.0001 or (absf(p_amt - best_amt) <= 0.0001 and p_d < best_d):
+			best_amt = p_amt
+			best_d = p_d
+			best = _stone_pile_source(t)
+	for t: Vector2i in empty:
+		map.stone_piles.erase(t)
 	return best
+
+
+## v3.2.5: носильщик стоит на кучке камня на земле: входа у неё нет — она сама
+## клетка, и путь ведёт прямо на неё.
+func _at_ground_pile(r: Dictionary, target: Dictionary) -> bool:
+	if String(target.get("type", "")) != "stone_pile":
+		return false
+	return map.tile_of_px(r["pos"]) == Vector2i(target["tile"])
+
+
+## v3.2.5: кучка камня на земле как «здание» для носильщика — те же ключи, что у
+## готового здания с кучей; id отрицательный и устойчивый по клетке (кэш входа
+## bld_entrance). Словарь кучи — тот же объект, что лежит на карте.
+func _stone_pile_source(t: Vector2i) -> Dictionary:
+	return {"id": -(1 + t.y * 4096 + t.x), "type": "stone_pile", "tile": t, "w": 1,
+			"done": true, "pile": map.stone_piles[t]}
+
+
+# --- вывоз кучек камня прохожими (v3.2.5) -----------------------------------
+# Заказчик 03.12: «камень, как и дрова, персонаж не подбирает» — кучку уносят
+# жители: прохожий со свободными руками рядом (как бревно у лесопилки, v1.23),
+# а за любой, даже дальней, идёт носильщик (_biggest_ready_pile).
+
+## Прохожий рядом с кучкой камня: свободные руки — подберёт и отнесёт на склад,
+## даже если скалу колол не он. Условия и радиус — те же, что у бревна.
+func _try_haul_stone(r: Dictionary, dt: float) -> bool:
+	if map.stone_piles.is_empty():
+		return false
+	if float(r.get("stone_haul_cd", 0.0)) > time:
+		return false
+	# руки заняты — не отвлекаем
+	if (int(r.get("log_size", 0)) > 0 or float(r.get("carry", 0.0)) > 0.0
+			or float(r.get("raw", 0.0)) > 0.0 or float(r.get("carry_iron", 0.0)) > 0.0
+			or float(r.get("carry_stone", 0.0)) > 0.0
+			or not (r.get("corpse_task", {}) as Dictionary).is_empty()):
+		return false
+	var st := String(r["state"])
+	if not (st in ["idle", "going", "leisure", "chat"]):
+		return false
+	r["stone_haul_cd"] = time + float(cfg.get("logs", {}).get("check_every", 2.0))
+	var radius := float(cfg.get("logs", {}).get("passer_radius", 3)) * float(map.ts)
+	var best := Vector2i(-1, -1)
+	var best_d := INF
+	for t: Vector2i in map.stone_piles.keys():
+		var d: float = map.tile_center_px(t).distance_to(r["pos"])
+		if d <= radius and d < best_d:
+			best_d = d
+			best = t
+	if best == Vector2i(-1, -1):
+		return false
+	r["haul_stone_tile"] = best
+	r["haul_stone"] = true
+	return _stone_haul_work(r, dt)
+
+
+## Ноша прохожего: дойти до кучки → поднять её целиком → донести до склада
+## (нет склада — до центра города) и сдать в общий пул. False — руки свободны.
+func _stone_haul_work(r: Dictionary, dt: float) -> bool:
+	if r.has("haul_stone_tile"):
+		var tile: Vector2i = r["haul_stone_tile"]
+		var pd: Dictionary = map.stone_piles.get(tile, {})
+		if pd.is_empty() or not map.is_walkable(tile):
+			r.erase("haul_stone_tile")   # кучку забрали / замуровали
+			r["haul_stone"] = false
+			return false
+		if not _arrived(r, tile):
+			r["state"] = "porter"
+			_move_towards(r, tile, dt)
+			return true
+		var n := float(pd.get("stone", 0.0))
+		map.stone_piles.erase(tile)
+		r.erase("haul_stone_tile")
+		r["carry"] = n
+		r["carry_res"] = "stone"
+		r["state"] = "porter"
+		_grow_skill(r, dt, "porter")
+		return true
+	# несём: путь носильщика — склад или центр города (тот же код, что у носильщика)
+	if float(r.get("carry", 0.0)) > 0.0:
+		_porter_work(r, dt)
+		if float(r.get("carry", 0.0)) > 0.0:
+			return true
+	r["haul_stone"] = false
+	r["stone_haul_cd"] = time + 20.0   # передышка после ходки
+	return false
 
 
 ## Ближайшее готовое здание заданного типа (для носильщика — склад).
@@ -133,6 +235,11 @@ func _roll_porter() -> void:
 	var need := false
 	for b in buildings:
 		if bool(b["done"]) and _pile_total(b) >= chunk:
+			need = true
+			break
+	# v3.2.5: кучка камня на земле тоже ждёт носильщика
+	for t in map.stone_piles:
+		if float((map.stone_piles[t] as Dictionary).get("stone", 0.0)) >= chunk:
 			need = true
 			break
 	if not need:

@@ -279,6 +279,7 @@ func _test_v123_farm_fields() -> void:
 			"ферму нельзя поставить на чужое поле")
 	_check(not sim.place_building("farm", on_field), "стройка на грядках не заложена")
 	# самострой тоже обходит чужие грядки
+	sim.res["seeds"] = 60.0   # v3.2.5: самострой фермы требует семян на новое поле (40 грядок + запас)
 	var auto_t: Vector2i = sim._find_autobuild_tile("farm")
 	_check(auto_t != Vector2i(-1, -1), "место для второй фермы нашлось")
 	var overlaps := false

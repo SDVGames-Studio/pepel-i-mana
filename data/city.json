@@ -101,7 +101,8 @@
       "large": 11
     },
     "mine_hits": 4,
-    "stone_per_hit": 2,
+    "_comment_pile": "v3.2.5: расколотый квадрат скалы (mine_hits ударов) роняет кучку из pile_stone камня на землю — герой кучку НЕ подбирает (заказчик 03.12: «камень, как и дрова, персонаж не подбирает») — уносят жители: прохожий рядом, носильщик — за любой. stone_per_hit (камень за удар, молча в общий пул) убран: заказчик 02.12 — «пусть появляются кучки, наверное 25 камня»",
+    "pile_stone": 25,
     "build_per_hit": 2.5,
     "fill_per_hit": 4.0,
     "cooldown": 0.35
@@ -147,7 +148,6 @@
     "carry_slow": 0.8,
     "ore_reveal": 0.25,
     "crystal_chance": 0.06,
-    "bonus_stone": 6,
     "by_iron": 0.35,
     "by_gems": 0.12,
     "by_crystal": 0.08,
@@ -384,6 +384,10 @@
     "stage_days": 0.8,
     "harvest_food": 4.0,
     "field_radius": 2,
+    "_comment_farm_place": "v3.2.5: самострой фермы — по максимуму свободной земли под грядки (кольцами от центра, не дальше farm_search_radius; меньше min_farmland — не годится) и не впритык к чужому полю (farm_field_gap свободных клеток); без семян на новое поле ферма не закладывается",
+    "min_farmland": 8,
+    "farm_search_radius": 24,
+    "farm_field_gap": 2,
     "est_per_farm": 16.0,
     "seed_sow": 1,
     "seed_return": 1,

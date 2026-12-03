@@ -801,7 +801,7 @@ func _test_hero_work() -> void:
 	var hp0 := float(sim.map.rock_hp.get(target, 0.0))
 	res = sim.hero_mine(sim.map.tile_center_px(near_rock))
 	_check(res == "hit", "удар киркой засчитан")
-	_check(int(sim.res["stone"]) == stone0 + int(hw.get("stone_per_hit", 2)), "камень в общий пул за удар")
+	_check(int(sim.res["stone"]) == stone0, "v3.2.5: за удар камень не капает — квадрат скалы роняет кучку целиком")
 	_check(float(sim.map.rock_hp.get(target, 0.0)) < hp0, "жила вырабатывается")
 	res = ""
 	var guard := 0
@@ -809,7 +809,33 @@ func _test_hero_work() -> void:
 		guard += 1
 		res = sim.hero_mine(sim.map.tile_center_px(near_rock))
 	_check(res in ["ore", "gem", "stone"], "выработанная жила даёт исход: " + res)
-	_check(int(sim.res["stone"]) > stone0, "добыча не пропала даром")
+	# v3.2.5: расколотый квадрат — кучка камня на земле; герой подбирает, пройдя по ней
+	var piles: Array = sim.map.stone_piles.keys()
+	_check(piles.size() == 1, "v3.2.5: расколотый квадрат скалы — кучка камня на земле")
+	_check(int(sim.res["stone"]) == stone0, "v3.2.5: камень лежит в кучке — герой его не подбирает (как бревно)")
+	if piles.size() == 1:
+		# уносит прохожий со свободными руками — как бревно у лесопилки
+		var passer: Dictionary = {}
+		for r in sim.residents:
+			if String(r["prof"]) not in ["elder", "guard"]:
+				passer = r
+				break
+		passer["bld"] = null
+		passer["site"] = null
+		passer["state"] = "idle"
+		passer["carry"] = 0.0
+		passer["log_size"] = 0
+		passer["stone_haul_cd"] = 0.0
+		_teleport(sim, passer, piles[0])
+		passer["haul_stone_tile"] = piles[0]
+		passer["haul_stone"] = true
+		_check(bool(sim._stone_haul_work(passer, 0.2)) and float(passer.get("carry", 0.0)) > 0.0,
+				"v3.2.5: прохожий поднял кучку целиком")
+		_teleport(sim, passer, sim.map.spawn_tile)
+		for i in 800:
+			if not sim._stone_haul_work(passer, 0.2) and float(passer.get("carry", 0.0)) <= 0.0:
+				break
+	_check(int(sim.res["stone"]) == stone0 + int(hw.get("pile_stone", 25)), "v3.2.5: прохожий унёс кучку — камень в общем пуле")
 
 	# --- стройка героем (соло-старт) ---
 	# правка 2026-10-21: староста — последний резерв стройки (иначе соло-город

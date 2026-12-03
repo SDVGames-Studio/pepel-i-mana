@@ -20,6 +20,15 @@ extends RefCounted
 const SAVE_PATH := "user://saves/save.json"
 
 
+## v3.2.5: путь сейва. Автотесты пишут и стирают «сейв» тем же кодом, что игра,
+## а папка user:// у набора и у игры заказчика общая — полный прогон набора
+## стирал настоящий сейв (найдено 03.12.2026). Раннеры тестов задают переменную
+## среды PEPEL_TEST_SAVE: тогда все операции идут в отдельный файл.
+static func save_path() -> String:
+	var test_path := OS.get_environment("PEPEL_TEST_SAVE")
+	return test_path if test_path != "" else String(SAVE_PATH)
+
+
 ## Пошаговая миграция сейва: from-1 → to. Возвращает мигрированный словарь
 ## или {} (миграция невозможна). v1→v2: города НПС добирают rel/standing
 ## (дефолты подставит npc_cities.load_block), в мир — метка формата.

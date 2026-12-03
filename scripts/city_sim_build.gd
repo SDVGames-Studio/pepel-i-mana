@@ -429,7 +429,8 @@ func is_buildable_tile(tile: Vector2i, type_id := "") -> bool:
 	if type_id == "pier" and map.grid[tile.y][tile.x] == map.TILE_WATER \
 			and not _shore_near_rect(tile, 2):
 		return false
-	return building_at(tile).is_empty()
+	# v3.2.5: на кучке камня (расколотая скала) не строят — её унесут жители
+	return building_at(tile).is_empty() and not map.stone_piles.has(tile)
 
 
 ## Месторождение региона в радиусе (v1.56).
@@ -539,7 +540,12 @@ func place_road(tile: Vector2i) -> String:
 
 ## v1.59: поле (зона-«field») ближе dist клеток к прямоугольнику здания?
 func _farm_zone_near(tile: Vector2i, dist: int) -> bool:
-	var w := bld_w_of_type("sawmill")
+	return _field_near_rect(tile, bld_w_of_type("sawmill"), dist)
+
+
+## Клетка чужого поля ближе dist клеток до прямоугольника w×w (v3.2.5: общее
+## для лесопилки v1.59 и фермы).
+func _field_near_rect(tile: Vector2i, w: int, dist: int) -> bool:
 	for z in zones:
 		if String(z["type"]) != "field":
 			continue
@@ -656,6 +662,12 @@ func placement_block(type_id: String, tile: Vector2i, skip_count := false) -> St
 		for dx in w:
 			if _tile_in_field_zone(tile + Vector2i(dx, dy)):
 				return "city.placement_field"
+	# v3.2.5 (заказчик 02.12: «ферма не строится впритык к полю другой фермы»):
+	# между фермой и чужими грядками — не меньше farming.farm_field_gap свободных
+	# клеток; для игрока и самостроя одинаково. До этого было только «не НА грядки»
+	if type_id == "farm" and _field_near_rect(tile, w,
+			int(cfg.get("farming", {}).get("farm_field_gap", 2))):
+		return "city.placement_farm_gap"
 	# районы (v1.21.1) стали РЕКОМЕНДАЦИЕЙ, не запретом (заказчик, 2026-10-25:
 	# «строительство рядом со своим же цветом — всего лишь рекомендация»):
 	# игрок ставит здание где хочет, в том числе кладбище — у могил;
@@ -806,6 +818,8 @@ func _make_farm_field(b: Dictionary) -> void:
 			if map.grid[c.y][c.x] != map.TILE_GRASS:
 				continue   # мешает сторона: вода, скала, дерево, порода
 			if map.stumps.has(c) or map.saplings.has(c) or map.logs.has(c) or map.has_road(c) or map.bridges.has(c):
+				continue
+			if map.stone_piles.has(c):   # v3.2.5: на кучке камня грядок не делают
 				continue
 			if not building_at(c).is_empty() or _tile_in_zone(c):
 				continue

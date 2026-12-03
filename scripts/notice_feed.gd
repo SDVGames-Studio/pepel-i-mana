@@ -39,6 +39,8 @@ const LETTER_KINDS := {
 	"caravan_in": "region", "caravan_out": "region", "ally_raid": "region",
 	"loot_deposit": "loot",   # v3.2.3: сдача добычи в пул города (тост в городе молчит с v2.6.4)
 	"build": "build",         # v3.2.4: стройка начата/готова (upsert из city_events молчал с v2.6.2)
+	"rock_leveled": "build",  # v3.2.5: первый раскол скалы — кучка камня и шахта на пустой породе
+	"farm_no_seeds": "people",   # v3.2.5: грядки вспаханы, семян нет (заказчик: «поле не сеется»)
 }
 
 const GROUP_COLORS := {

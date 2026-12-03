@@ -22,6 +22,8 @@ func _frames(n: int) -> void:
 
 
 func _initialize() -> void:
+	# v3.2.5: сейв автотестов — отдельный файл (иначе набор стирает сейв игрока)
+	OS.set_environment("PEPEL_TEST_SAVE", "user://saves/_autotest_save.json")
 	print("[Мир v2 / этап 3: дым — города НПС и гостевой визит]")
 	var loc: Node = root.get_node_or_null("Loc")
 	if loc == null:

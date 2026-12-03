@@ -737,8 +737,26 @@ func _test_people() -> void:
 	_check(String(sim_e.buildings[-1]["type"]) == "house", "автопостройка — это дом")
 	_check(String(sim_e.chronicle[-1]["key"]) == "chron.autobuild", "автопостройка записана в летопись")
 	sim_e.res["food"] = 4.0
+	# v3.2.5 (заказчик 02.12: «её нижнее поле не сеется»): без семян на новое поле
+	# (стартовые 16 при 40 уже вспаханных грядках) староста ферму НЕ закладывает —
+	# она стояла бы пустой; город пишет письмо «грядки пустуют — нет семян»
+	_check(sim_e._seeds_short_for_new_farm(), "v3.2.5: 16 семян на второе поле — мало")
+	var farms_e := 0
+	for fb in sim_e.buildings:
+		if String(fb["type"]) == "farm":
+			farms_e += 1
 	sim_e._roll_autobuild()
-	_check(String(sim_e.buildings[-1]["type"]) == "farm", "при малом запасе еды староста строит ферму")
+	var farms_e2 := 0
+	for fb2 in sim_e.buildings:
+		if String(fb2["type"]) == "farm":
+			farms_e2 += 1
+	_check(farms_e2 == farms_e, "v3.2.5: без семян на новое поле староста ферму не строит")
+	sim_e.res["seeds"] = 200.0
+	sim_e.res["wood"] = 400.0
+	sim_e.res["stone"] = 400.0
+	sim_e._roll_autobuild()
+	_check(String(sim_e.buildings[-1]["type"]) == "farm",
+			"при малом запасе еды (и с семенами) староста строит ферму")
 	var sim_e2 := _make_sim()
 	for r in sim_e2.residents:
 		if String(r["prof"]) == "elder":
@@ -908,6 +926,8 @@ func _test_people() -> void:
 	_check(plan.size() >= 10, "в плане города весь набор строений")
 	_check(String(plan[0]) == "sawmill", "план начинается с лесопилки — иначе дереву не взяться")
 	var count_before: int = sim_pl.buildings.size()
+	# v3.2.5: вторая ферма плана — только когда на её поле хватит семян (16 против 48)
+	sim_pl.res["seeds"] = 200.0
 	sim_pl._roll_autobuild()
 	var has_first := false
 	for b in sim_pl.buildings:

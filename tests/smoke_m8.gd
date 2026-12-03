@@ -8,6 +8,8 @@ var _fails := 0
 
 
 func _initialize() -> void:
+	# v3.2.5: сейв автотестов — отдельный файл (иначе набор стирает сейв игрока)
+	OS.set_environment("PEPEL_TEST_SAVE", "user://saves/_autotest_save.json")
 	# автозагрузки: движок создаёт их сам (узлы /root/Loc, /root/Game) —
 	# если нет, делаем вручную. Важно использовать ОДИН экземпляр Game.
 	var loc: Node = root.get_node_or_null("Loc")

@@ -117,6 +117,9 @@ func tick(dt_raw: float) -> void:
 		_ensure_plaza()
 		_daily_notes()   # v1.92: размышления в дневниках жителей
 		_apply_resource_bonuses()   # v1.56: богатства региона
+		var bare: int = bare_field_cells()   # v3.2.5: вспахано, а семян нет — письмо
+		if bare > 0 and float(res.get("seeds", 0.0)) < float(cfg.get("farming", {}).get("seed_sow", 1)):
+			_warn_no_seeds(bare)
 		_craftsman_convert()        # v1.56: ремесленный двор — сырьё в предметы роскоши
 		if rivalry_cb.is_valid():
 			rivalry_cb.call()   # v1.55: ежедневное соперничество регионов
@@ -319,6 +322,10 @@ func _update_resident(r: Dictionary, dt: float) -> void:
 	if not raid_active and not night and bool(r.get("haul_log", false)):
 		if _log_haul_work(r, dt):
 			return
+	# несёт кучку камня прохожим (v3.2.5): донести важнее дел — как бревно
+	if not raid_active and not night and bool(r.get("haul_stone", false)):
+		if _stone_haul_work(r, dt):
+			return
 	# ночь: спят все, кроме стража ночной смены (дежурство день/ночь — заказчик)
 	var guard_on_duty := String(r["prof"]) == "guard" \
 			and ((night and String(r.get("shift", "day")) == "night") \
@@ -355,6 +362,9 @@ func _update_resident(r: Dictionary, dt: float) -> void:
 	# поваленное дерево рядом (v1.23): прохожий со свободными руками
 	# подберёт бревно и отнесёт его на лесопилку
 	if not raid_active and _try_haul_log(r, dt):
+		return
+	# кучка камня (расколотая героем скала) рядом — прохожий унесёт её на склад (v3.2.5)
+	if not raid_active and _try_haul_stone(r, dt):
 		return
 	# останки павшего врага (v1.23): донести до кладбища и похоронить
 	if _corpse_work(r, dt):
@@ -937,3 +947,33 @@ func _dump_freeze_context() -> void:
 				str(not (hive.get("city_known", {}) as Dictionary).is_empty())])
 		f.flush()
 	print("[СТРАЖ] кадр дольше секунды: день %d, жителей %d, рейд %s" % [day, residents.size(), str(raid_active)])
+
+## Вспаханные грядки без посева (v3.2.5: подпись поля и письмо «нет семян»).
+func bare_field_cells() -> int:
+	var fill_work := float(cfg.get("zones", {}).get("fill_work", 4.0))
+	var n := 0
+	for z in zones:
+		if String(z.get("type", "")) != "field":
+			continue
+		var crops: Array = z.get("crops", [])
+		var cells: Array = z["cells"]
+		for i in cells.size():
+			if float((z["progress"] as Array)[i]) < fill_work or not building_at(cells[i]).is_empty():
+				continue
+			if crops.size() <= i or not (crops[i] is Dictionary) 					or (crops[i] as Dictionary).is_empty():
+				n += 1
+	return n
+
+
+var _no_seeds_warn_day := -100
+
+
+## v3.2.5: раз в день событие «грядки пустуют — нет семян» (город покажет
+## письмом; тост в городе молчит с v2.6.4). Заказчик 02.12: «её нижнее поле
+## не сеется» — в сейве семян 0, вспахано 43 грядки, засеяно 23.
+func _warn_no_seeds(bare: int) -> void:
+	if int(day) - _no_seeds_warn_day < 1:
+		return
+	_no_seeds_warn_day = int(day)
+	events.append({"type": "farm_no_seeds", "bare": bare,
+			"seeds": int(float(res.get("seeds", 0.0)))})
