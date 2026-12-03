@@ -450,7 +450,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## Удар ближнего боя: дуга/тычок/снаряд — паттерн надетого оружия (M14-B).
-func try_attack() -> void:
+## v3.2.5: параметр sim — удар В ГОРОДЕ. Раньше город звал try_attack() ради замаха,
+## а следом city_attack() — тот видел свежую перезарядку и выходил: с v2.5 (25.11)
+## герой в городе не ранил мутантов ни ближним боем, ни стрелой.
+func try_attack(sim = null) -> void:
 	if _attack_cd > 0.0 or dead:
 		return
 	var wpn: Dictionary = Game.weapon_params()
@@ -461,27 +464,44 @@ func try_attack() -> void:
 	if to_mouse.length() > 4.0:
 		facing = to_mouse.normalized()
 	var reach := float(wpn.get("range", p["attack_range"])) * skill_mult("range_mult", 1.0)
-	if String(wpn.get("pattern", "")) == "projectile":
+	var projectile := String(wpn.get("pattern", "")) == "projectile"
+	if projectile and sim == null:
 		_fire_projectile(wpn, reach)
 		SfxLib.play("swing")   # v1.65: выстрел
 		queue_redraw()
 		get_tree().create_timer(0.15).timeout.connect(queue_redraw)
 		return
-	SfxLib.play("swing")   # v1.65: взмах оружия
+	SfxLib.play("swing")   # v1.65: взмах оружия / выстрел в городе
 	var arc := float(wpn.get("arc", p["attack_arc"]))
-	# v2.5: хитбокс на ЗАМАХЕ — урон посреди анимации (~0.2с)
-	get_tree().create_timer(0.2).timeout.connect(
-			_strike_dungeon.bind(reach, arc, facing, global_position))
-	# мирная фауна данжа (замечание 2026-10-20): попадает той же дугой
-	for creature in get_tree().get_nodes_in_group("dungeon_fauna"):
-		if not is_instance_valid(creature) or bool(creature.dead):
-			continue
-		var to_c: Vector2 = creature.global_position - global_position
-		if to_c.length() > reach + float(creature.p["radius"]):
-			continue
-		if absf(facing.angle_to(to_c)) > deg_to_rad(arc) / 2.0:
-			continue
-		creature.take_damage(1)
+	if projectile:
+		# город, лук/посох: урон считает симуляция — ближайший рейдер в узком
+		# конусе (M14-B). Мана посоха — как в данже: без маны выстрела нет
+		var mana_cost := int(wpn.get("mana_cost", 0))
+		if mana_cost > 0:
+			if mana < mana_cost:
+				_attack_cd = 0.2
+				return
+			mana -= mana_cost
+			Game.hero_train("wis", float(attrs_cfg().get("train_mana_wis", 0.04)) * float(mana_cost))
+		if int(sim.hero_shoot(global_position, facing, reach, eff_damage())) > 0:
+			Game.hero_train("agi", float(attrs_cfg().get("train_swing", 0.06)))   # лук — ловкость
+	else:
+		# v2.5: хитбокс на ЗАМАХЕ — урон посреди анимации (~0.2с)
+		if sim != null:
+			get_tree().create_timer(0.2).timeout.connect(
+					_strike_city.bind(sim, reach, arc, facing, global_position))
+		get_tree().create_timer(0.2).timeout.connect(
+				_strike_dungeon.bind(reach, arc, facing, global_position))
+		# мирная фауна данжа (замечание 2026-10-20): попадает той же дугой
+		for creature in get_tree().get_nodes_in_group("dungeon_fauna"):
+			if not is_instance_valid(creature) or bool(creature.dead):
+				continue
+			var to_c: Vector2 = creature.global_position - global_position
+			if to_c.length() > reach + float(creature.p["radius"]):
+				continue
+			if absf(facing.angle_to(to_c)) > deg_to_rad(arc) / 2.0:
+				continue
+			creature.take_damage(1)
 	queue_redraw()
 	get_tree().create_timer(0.15).timeout.connect(queue_redraw)
 
@@ -534,31 +554,6 @@ func _strike_dungeon(reach: float, arc: float, dir: Vector2, from: Vector2) -> v
 			continue
 		enemy.take_damage(eff_damage())
 		Game.codex_seen("enemies", String(enemy.p.get("id", enemy.p.get("type", ""))))
-
-
-func city_attack(sim) -> int:
-	if _attack_cd > 0.0 or dead:
-		return 0
-	var wpn: Dictionary = Game.weapon_params()
-	_attack_cd = float(wpn.get("attack_cooldown", p["attack_cooldown"]))
-	var to_mouse := get_global_mouse_position() - global_position
-	if to_mouse.length() > 4.0:
-		facing = to_mouse.normalized()
-	var reach := float(wpn.get("range", p["attack_range"]))
-	var arc := float(wpn.get("arc", p["attack_arc"]))
-	var hits: int = 0   # v2.5: у ближнего удара урон отложен — счёт не вернуть
-	if String(wpn.get("pattern", "")) == "projectile":
-		hits = sim.hero_shoot(global_position, facing, reach, eff_damage())
-		if hits > 0:
-			var ha2: Dictionary = attrs_cfg()
-			Game.hero_train("agi", float(ha2.get("train_swing", 0.06)))
-	else:
-		# v2.5: урон на ЗАМАХЕ — хитбокс посреди анимации удара (~0.2с)
-		get_tree().create_timer(0.2).timeout.connect(
-				_strike_city.bind(sim, reach, arc, facing, global_position))
-	queue_redraw()
-	get_tree().create_timer(0.15).timeout.connect(queue_redraw)
-	return hits
 
 
 ## v1.46: фонарь — включён/выключен (клавиша T). Выключенный фонарь —

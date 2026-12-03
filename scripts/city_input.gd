@@ -30,7 +30,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# остаётся за инструментом. Событие НЕ поглощаем — выбор здания
 	# ниже по коду продолжает работать
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and hero != null and is_instance_valid(hero) and not guest and enchant_mode == "" and not move_mode and not plaza_mode and build_mode == "" and zone_mode == "" and not road_mode and not plant_mode and not _dragging:
-		hero.try_attack()
+		# v3.2.5: урон мутантам наносит этот же вызов (try_attack(sim)); прежде
+		# здесь был только замах, а урон «ниже по коду» отбрасывался перезарядкой
+		hero.try_attack(sim)
 	if event.is_action_pressed("interact"):
 		# в чужом городе герой — гость: аномалия, оружейка, храм и ручной
 		# труд — только дома («Мир v2», этап 3)
@@ -198,7 +200,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_RIGHT and build_mode != "":
 			set_build_mode("")
 		elif event.button_index == MOUSE_BUTTON_LEFT and zone_mode == "" and not road_mode and not plant_mode:
-			hero.city_attack(sim)   # ЛКМ без режима — удар героя в городе (M5)
+			# удар героя по мутантам — в try_attack(sim) выше (v3.2.5); здесь —
+			# только то, что считается в момент клика
 			# охота в городе (замечание 2026-10-20): удар снимает зверя в дуге
 			var wpn: Dictionary = Game.weapon_params()
 			var kill: Dictionary = sim.hero_hit_animal(hero.global_position, hero.facing,
